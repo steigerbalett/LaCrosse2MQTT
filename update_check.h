@@ -6,7 +6,13 @@
 #include <ArduinoJson.h>
 #include <Update.h>
 #include <time.h>
+#include <esp_arduino_version.h>
+#if ESP_ARDUINO_VERSION_MAJOR >= 4
+#include <SHA2Builder.h>        // Arduino ESP32 Core 4 has no mbedtls/sha256.h any more
+#define L2M_SHA2BUILDER 1
+#else
 #include <mbedtls/sha256.h>
+#endif
 
 // GitHub Repository Info
 #define GITHUB_REPO_OWNER "steigerbalett"
@@ -660,9 +666,14 @@ bool installUpdate() {
                 WiFiClient *stream = http.getStreamPtr();
                 size_t written = 0;
                 // SHA-256 of the download, compared with the digest GitHub states for the release file
+#ifdef L2M_SHA2BUILDER
+                SHA256Builder sha;
+                sha.begin();
+#else
                 mbedtls_sha256_context sha;
                 mbedtls_sha256_init(&sha);
                 mbedtls_sha256_starts(&sha, 0);
+#endif
                 uint8_t buff[512] = { 0 };
                 
                 Serial.println("Writing firmware...");
@@ -673,7 +684,11 @@ bool installUpdate() {
                     
                     if (available) {
                         int c = stream->readBytes(buff, ((available > sizeof(buff)) ? sizeof(buff) : available));
+#ifdef L2M_SHA2BUILDER
+                        sha.add(buff, c);
+#else
                         mbedtls_sha256_update(&sha, buff, c);
+#endif
                         written += Update.write(buff, c);
                         updateProgress = (written * 100) / contentLength;
                         
@@ -690,8 +705,13 @@ bool installUpdate() {
                 Serial.println("Progress: 100% (" + String(written) + " / " + String(contentLength) + " bytes)");
 
                 uint8_t digest[32];
+#ifdef L2M_SHA2BUILDER
+                sha.calculate();
+                sha.getBytes(digest);
+#else
                 mbedtls_sha256_finish(&sha, digest);
                 mbedtls_sha256_free(&sha);
+#endif
                 char hex[65];
                 for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", digest[i]);
                 String got = String("sha256:") + hex;

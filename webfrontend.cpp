@@ -1,6 +1,7 @@
 #include "webfrontend.h"
 #include "lacrosse.h"
 #include "globals.h"
+#include <WebServer.h>
 #include <Update.h>
 #include <LittleFS.h>
 #include <ArduinoJson.h>
