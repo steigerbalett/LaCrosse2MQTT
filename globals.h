@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <Arduino.h>
 
-#define LACROSSE2MQTT_VERSION "v2026.4.15"
+#define LACROSSE2MQTT_VERSION "v2026.11.28-b2"
 
 /* if not heltec_lora_32_v2 board... */
 #ifndef WIFI_LoRa_32_V2
@@ -145,6 +145,7 @@ struct Config {
     bool fhem_verbose;        // Verbose output in FHEM mode
     uint8_t fhem_datarate;    // Default datarate: 0=17.241kbps, 1=9.579kbps, 2=8.842kbps
     bool fhem_format;         // true=JeeLink (OK 9), false=LaCrosseGateway
+    String web_pass;          // password of the web interface (user admin), empty = no login
 };
 
 extern int num_datarates;

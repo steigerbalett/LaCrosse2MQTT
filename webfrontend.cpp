@@ -1,7 +1,8 @@
 #include "webfrontend.h"
 #include "lacrosse.h"
 #include "globals.h"
-#include <HTTPUpdateServer.h>
+#include <WebServer.h>
+#include <Update.h>
 #include <LittleFS.h>
 #include <ArduinoJson.h>
 #include <rom/rtc.h>
@@ -65,7 +66,63 @@ extern unsigned long loop_count;
 extern float cpu_usage;
 
 static WebServer server(80);
-static HTTPUpdateServer httpUpdater;
+
+// login and protection against foreign web pages for all pages that show or change something
+// - a request with an Origin header of another host (form or fetch of a foreign page) is refused (CSRF)
+// - changes via GET (config.html?...) need a Referer of this device: a foreign page can not send one
+// - with a password (config web_pass) HTTP Basic Auth, user "admin"
+static bool same_host(const String &url) {
+    String base = "http://" + server.hostHeader();
+    return url.equalsIgnoreCase(base) || url.startsWith(base + "/");
+}
+
+static bool foreign_origin() {
+    return server.hasHeader("Origin") && server.header("Origin").length() && !same_host(server.header("Origin"));
+}
+
+// for the upload callback: checks only, sends nothing
+static bool web_auth_silent() {
+    if (foreign_origin())
+        return false;
+    return config.web_pass.length() == 0 || server.authenticate("admin", config.web_pass.c_str());
+}
+
+static bool web_auth(bool changes_via_get = false) {
+    if (foreign_origin()) {
+        server.send(403, "text/plain", "Forbidden");
+        return false;
+    }
+    if (changes_via_get && server.args() > 0 && !same_host(server.header("Referer"))) {
+        server.send(403, "text/plain", "Forbidden: open the configuration page on the device itself");
+        return false;
+    }
+    if (config.web_pass.length() == 0)
+        return true;
+    if (server.authenticate("admin", config.web_pass.c_str()))
+        return true;
+    server.requestAuthentication(BASIC_AUTH, "LaCrosse2MQTT");
+    return false;
+}
+
+#define GUARDED(fn) []() { if (web_auth()) fn(); }
+
+// foreign or user-set text (sensor names, SSID, settings) into HTML: escape it
+static String html_escape(const String &in) {
+    String out;
+    out.reserve(in.length() + 8);
+    for (size_t i = 0; i < in.length(); i++) {
+        char c = in[i];
+        switch (c) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            case '\'': out += "&#39;"; break;
+            default: out += c;
+        }
+    }
+    return out;
+}
 
 static String formatHexId(uint8_t id) {
     char buf[8];
@@ -167,6 +224,7 @@ bool load_config()
     config.toggle_interval_ms = 20000; /* default: 20 Sekunden */
     config.fhem_mode = false;
     config.fhem_format = false;
+    config.web_pass = "";
 
     if (!littlefs_ok)
         return false;
@@ -208,6 +266,8 @@ bool load_config()
         }
         if (!doc["fhem_mode"].isNull())
             config.fhem_mode = doc["fhem_mode"];
+        if (doc["web_pass"])
+            config.web_pass = doc["web_pass"].as<String>();
         if (!doc["fhem_format"].isNull())
             config.fhem_format = doc["fhem_format"];
         if (!doc["proto_lacrosse"].isNull())
@@ -292,6 +352,7 @@ bool save_config()
     doc["screensaver_mode"] = config.screensaver_mode;
     doc["mqtt_use_names"] = config.mqtt_use_names;
     doc["fhem_mode"] = config.fhem_mode;
+    doc["web_pass"] = config.web_pass;
     doc["proto_lacrosse"] = config.proto_lacrosse;
     doc["proto_wh1080"] = config.proto_wh1080;
     doc["proto_tx38it"] = config.proto_tx38it;
@@ -385,7 +446,7 @@ void handle_check_update() {
     if (updateCheckInProgress) {
         response = "{\"status\":\"checking\"}";
     } else {
-        bool success = checkForUpdate(false);
+        bool success = checkForUpdate();
         
         if (success) {
             JsonDocument doc;
@@ -412,7 +473,10 @@ void handle_check_update() {
             
             serializeJson(doc, response);
         } else {
-            response = "{\"status\":\"error\",\"message\":\"Failed to check for updates\"}";
+            JsonDocument doc;
+            doc["status"] = updateInfo.errorMessage.indexOf("certificate") >= 0 ? "cert_failed" : "error";
+            doc["message"] = updateInfo.errorMessage;
+            serializeJson(doc, response);
         }
     }
     
@@ -432,24 +496,9 @@ void handle_install_update() {
     
     server.send(200, "application/json", "{\"status\":\"started\",\"message\":\"Update installation started\"}");
     
-    xTaskCreate([](void*){ installUpdate(false); vTaskDelete(NULL); }, "OTA_Task", 16384, NULL, 1, NULL);
+    xTaskCreate([](void*){ installUpdate(); vTaskDelete(NULL); }, "OTA_Task", 16384, NULL, 1, NULL);
 }
 
-void handle_install_update_insecure() {
-    if (updateInstallInProgress) {
-        server.send(409, "application/json", "{\"status\":\"error\",\"message\":\"Update already in progress\"}");
-        return;
-    }
-    
-    if (!updateInfo.available || updateInfo.downloadUrl.isEmpty()) {
-        server.send(400, "application/json", "{\"status\":\"error\",\"message\":\"No update available\"}");
-        return;
-    }
-    
-    server.send(200, "application/json", "{\"status\":\"started\",\"message\":\"Update installation started (insecure mode)\"}");
-    
-    xTaskCreate([](void*){ installUpdate(true); vTaskDelete(NULL); }, "OTA_Task", 16384, NULL, 1, NULL);
-}
 
 void handle_update_progress() {
     JsonDocument doc;
@@ -461,36 +510,6 @@ void handle_update_progress() {
     server.send(200, "application/json", response);
 }
 
-void handle_check_update_insecure() {
-    String response;
-    
-    if (updateCheckInProgress) {
-        response = "{\"status\":\"checking\"}";
-    } else {
-        bool success = checkForUpdate(true);
-        
-        if (success) {
-            JsonDocument doc;
-            doc["status"] = "success";
-            doc["available"] = updateInfo.available;
-            doc["currentVersion"] = updateInfo.currentVersion;
-            doc["latestVersion"] = updateInfo.latestVersion;
-            doc["downloadUrl"] = updateInfo.downloadUrl;
-            doc["fileSize"] = updateInfo.fileSize;
-            doc["publishedAt"] = updateInfo.publishedAt;
-            doc["releaseNotes"] = updateInfo.releaseNotes;
-            doc["insecureMode"] = true;
-            doc["errorMessage"] = updateInfo.errorMessage;
-            doc["isNewerVersion"] = (updateInfo.errorMessage.indexOf("newer") >= 0);
-            
-            serializeJson(doc, response);
-        } else {
-            response = "{\"status\":\"error\",\"message\":\"Failed to check for updates\"}";
-        }
-    }
-    
-    server.send(200, "application/json", response);
-}
 
 void add_current_table(String &s, bool rawdata)
 {
@@ -711,7 +730,7 @@ void add_current_table(String &s, bool rawdata)
         s += "<td>" + String(fcache[i].rssi) + "</td>";
 
         // Name
-        s += "<td>" + name + "</td>";
+        s += "<td>" + html_escape(name) + "</td>";
 
         // Age
         unsigned long age = now - fcache[i].timestamp;
@@ -907,8 +926,9 @@ s += "<script>"
 "h.innerHTML=hh;}}"
 
 // Tabellen-Body
+"const esc=v=>String(v).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'})[c]);"
 "const b=document.getElementById('sensor-tbody');if(b){b.innerHTML='';data.sensors.forEach(s=>{"
-"const r=b.insertRow();let rh='<td>'+s.id+'</td><td>'+s.id_hex+'</td><td>'+s.ch+'</td><td>'+s.type+'</td><td>'+s.temp+' °C</td>';"
+"const r=b.insertRow();let rh='<td>'+esc(s.id)+'</td><td>'+esc(s.id_hex)+'</td><td>'+esc(s.ch)+'</td><td>'+esc(s.type)+'</td><td>'+esc(s.temp)+' °C</td>';"
 "if(hasTempCh2)rh+='<td>'+(s.temp2!==null?s.temp2+' °C':'-')+'</td>';"
 "if(hasHumidity)rh+='<td>'+(s.humi>0&&s.humi<=100?s.humi+' %':'-')+'</td>';"
 "if(hasWindSpeed)rh+='<td>'+(s.wind_speed!==null?s.wind_speed+' km/h':'-')+'</td>';"
@@ -917,10 +937,10 @@ s += "<script>"
 "if(hasRain)rh+='<td>'+(s.rain!==null?s.rain+' mm':'-')+'</td>';"
 "if(hasPower)rh+='<td>'+(s.power!==null?s.power+' W':'-')+'</td>';"
 "if(hasPressure)rh+='<td>'+(s.pressure!==null?s.pressure+' hPa':'-')+'</td>';"
-"rh+='<td>'+s.rssi+'</td><td>'+(s.name||'-')+'</td><td>'+s.age+'</td>'+"
+"rh+='<td>'+esc(s.rssi)+'</td><td>'+esc(s.name||'-')+'</td><td>'+esc(s.age)+'</td>'+"
 "'<td class=\"'+(s.batlo?'batt-weak':'batt-ok')+'\">'+(s.batlo?'weak':'ok')+'</td>'+"
 "'<td class=\"'+(s.init?'init-new':'init-no')+'\">'+(s.init?'yes':'no')+'</td>'+"
-"'<td class=\"raw-data\">0x'+s.raw+'</td>';r.innerHTML=rh;});}"
+"'<td class=\"raw-data\">0x'+esc(s.raw)+'</td>';r.innerHTML=rh;});}"
 
 // System Status
 "const ss=document.getElementById('system-status');if(ss){"
@@ -1106,14 +1126,9 @@ s += "<script>"
 "}else if(data.status==='cert_failed'){"
 "details.style.display='block';"
 "details.innerHTML="
-"'<div style=\"padding:16px;background:rgba(255,152,0,0.1);border-left:4px solid var(--warning-color);border-radius:4px;\">'+"
-"'<p style=\"margin:0 0 8px 0;font-weight:500;color:var(--warning-color);\">⚠️ Certificate Validation Failed</p>'+"
-"'<p style=\"margin:8px 0;font-size:12px;\">Cannot verify GitHub server identity. Proceed without validation?</p>'+"
-"'<p style=\"margin:8px 0;font-size:11px;color:var(--secondary-text-color);\">⚠️ Connection will be encrypted but server identity unverified.</p>'+"
-"'<div style=\"margin-top:12px;display:flex;gap:8px;\">'+"
-"'<button onclick=\"checkForUpdateInsecure()\" class=\"action-button\" style=\"background:var(--warning-color);\">⚠️ Proceed Insecure</button>'+"
-"'<button onclick=\"cancelInsecureUpdate()\" class=\"action-button\" style=\"background:var(--error-color);\">✗ Cancel</button>'+"
-"'</div></div>';"
+"'<div style=\"padding:12px;background:rgba(244,67,54,0.1);border-left:4px solid var(--error-color);border-radius:4px;\">'+"
+"'<p style=\"margin:0;color:var(--error-color);\">✗ Certificate validation failed. Check the time (NTP) or upload the firmware manually.</p>'+"
+"'</div>';"
 "}else{"
 "details.style.display='block';"
 "details.innerHTML="
@@ -1127,37 +1142,6 @@ s += "<script>"
 "console.error('Error:',e);"
 "});}"
 
-"function checkForUpdateInsecure(){"
-"const details=document.getElementById('update-details');"
-"details.innerHTML='<p style=\"text-align:center;color:var(--warning-color);\">⏳ Checking (insecure)...</p>';"
-"fetch('/check-update-insecure').then(r=>r.json()).then(data=>{"
-"if(data.status==='success'){"
-"if(data.available){"
-"details.innerHTML="
-"'<div style=\"padding:12px;background:rgba(76,175,80,0.1);border-left:4px solid var(--success-color);border-radius:4px;\">'+"
-"'<p style=\"margin:4px 0;font-weight:500;\">✓ New version: '+data.latestVersion+'</p>'+"
-"'<p style=\"margin:8px 0;font-size:11px;color:var(--warning-color);\">⚠️ Connection without certificate validation</p>'+"
-"'<p style=\"margin:8px 0;font-size:11px;\">Size: '+(data.fileSize/1024/1024).toFixed(2)+' MB</p>'+"
-"'<button onclick=\"installUpdateInsecure()\" class=\"action-button\" style=\"background:var(--warning-color);margin-top:8px;\">⚠️ Install (Insecure)</button>'+"
-"'</div>';"
-"}else if(data.isNewerVersion){"
-"details.innerHTML="
-"'<div style=\"padding:12px;background:rgba(255,152,0,0.1);border-left:4px solid var(--warning-color);border-radius:4px;\">'+"
-"'<p style=\"margin:0 0 8px 0;font-weight:500;color:var(--warning-color);\">⚠️ Development Version</p>'+"
-"'<p style=\"margin:8px 0;font-size:12px;\">Current: <strong>'+data.currentVersion+'</strong> | Stable: <strong>'+data.latestVersion+'</strong></p>'+"
-"'<button onclick=\"if(confirm(\\'Downgrade to '+data.latestVersion+' (insecure)?\\'))installUpdateInsecure()\" class=\"action-button\" style=\"background:var(--warning-color);margin-top:8px;\">⬇️ Downgrade (Insecure)</button>'+"
-"'</div>';"
-"}else{"
-"details.innerHTML="
-"'<div style=\"padding:12px;background:rgba(33,150,243,0.1);border-left:4px solid var(--info-color);border-radius:4px;\">'+"
-"'<p style=\"margin:0;color:var(--info-color);\">✓ Running latest version</p>'+"
-"'</div>';"
-"}"
-"}}).catch(e=>console.error(e));}"
-
-"function cancelInsecureUpdate(){"
-"document.getElementById('update-details').style.display='none';"
-"}"
 
 // Install Update
 "function installUpdate(){"
@@ -1206,42 +1190,6 @@ s += "<script>"
 "});}"
 
 // Install Update Insecure
-"function installUpdateInsecure(){"
-"if(!confirm('⚠️ WARNING: Installing without certificate validation!\\n\\nServer identity cannot be verified.\\n\\nDevice will restart. Continue?'))return;"
-"document.getElementById('update-details').style.display='none';"
-"document.getElementById('update-progress-container').style.display='block';"
-"const progressBar=document.getElementById('update-progress-bar');"
-"const progressText=document.getElementById('update-progress-text');"
-"progressBar.style.width='0%';"
-"progressText.textContent='Initializing (insecure)...';"
-"fetch('/install-update-insecure',{method:'POST'}).then(r=>r.json()).then(data=>{"
-"if(data.status==='started'){"
-"let consecutiveErrors=0;"
-"const progressInterval=setInterval(()=>{"
-"fetch('/update-progress')"
-".then(r=>r.json())"
-".then(p=>{"
-"consecutiveErrors=0;"
-"progressBar.style.width=p.progress+'%';"
-"progressText.textContent='Downloading: '+p.progress+'%';"
-"if(!p.inProgress&&p.progress>=100){"
-"clearInterval(progressInterval);"
-"progressText.textContent='Complete! Rebooting...';"
-"setTimeout(()=>window.location.href='/',15000);"
-"}"
-"})"
-".catch(e=>{"
-"consecutiveErrors++;"
-"if(consecutiveErrors>10){"
-"clearInterval(progressInterval);"
-"setTimeout(()=>window.location.href='/',10000);"
-"}"
-"});"
-"},1000);"
-"}}).catch(e=>{"
-"alert('Update failed!');"
-"document.getElementById('update-progress-container').style.display='none';"
-"});}"
 
 // FHEM Client Status aktualisieren
 "const fhemStatus=document.getElementById('fhem-status');"
@@ -2026,7 +1974,7 @@ void handle_index()
     }
     index += "</p>";
     
-    index += "<p class='info-text' id='wifi-ssid'>SSID: " + WiFi.SSID() + "</p>";
+    index += "<p class='info-text' id='wifi-ssid'>SSID: " + html_escape(WiFi.SSID()) + "</p>";
     index += "<p class='info-text' id='wifi-ip'>IP: " + WiFi.localIP().toString() + "</p>";
     index += "<p class='info-text' id='system-uptime'>Uptime: " + time_string() + "</p>";
 //    index += "<p class='info-text' id='cpu-load'>CPU Load: " + String(cpu_usage, 1) + "%</p>";
@@ -2327,7 +2275,20 @@ void handle_config() {
         config.changed = true;
         config_changed = true;
     }
-    if (server.hasArg("mqtt_pass")) {
+    if (server.hasArg("web_pass_clear")) {
+        config.web_pass = "";
+        config.changed = true;
+        config_changed = true;
+    } else if (server.hasArg("web_pass") && server.arg("web_pass").length() > 0) {   // empty = unchanged
+        config.web_pass = server.arg("web_pass");
+        config.changed = true;
+        config_changed = true;
+    }
+    if (server.hasArg("mqtt_pass_clear")) {
+        config.mqtt_pass = "";
+        config.changed = true;
+        config_changed = true;
+    } else if (server.hasArg("mqtt_pass") && server.arg("mqtt_pass").length() > 0) {   // empty = unchanged
         config.mqtt_pass = server.arg("mqtt_pass");
         config.changed = true;
         config_changed = true;
@@ -2774,16 +2735,31 @@ if (any_active && interval_sec > 0) {
     resp += "</div>";
     
     resp += "<div class='card'>";
+    resp += "<h2>Web Interface Password</h2>";
+    resp += "<p class='info-text'>Login with user <b>admin</b>. Also needed for the firmware upload. Takes effect at once, after saving also after a restart.</p>";
+    resp += "<form action='/config.html'>";
+    resp += String("<input type='password' name='web_pass' value='' autocomplete='new-password' placeholder='") +
+            (config.web_pass.length() ? "(set, empty = unchanged)" : "No password set") + "'>";
+    if (config.web_pass.length())
+        resp += "<label><input type='checkbox' name='web_pass_clear' value='1'> Remove password</label>";
+    resp += "<button type='submit'>Update Password</button>";
+    resp += "</form>";
+    resp += "</div>";
+
+    resp += "<div class='card'>";
     resp += "<h2>MQTT Server Configuration</h2>";
     resp += "<form action='/config.html'>";
     resp += "<label>FQDN / IP Address:</label>";
-    resp += "<input type='text' name='mqtt_server' value='" + config.mqtt_server + "' placeholder='mqtt.example.com'>";
+    resp += "<input type='text' name='mqtt_server' value='" + html_escape(config.mqtt_server) + "' placeholder='mqtt.example.com'>";
     resp += "<label>Port:</label>";
     resp += "<input type='number' name='mqtt_port' value='" + String(config.mqtt_port) + "' placeholder='1883'>";
     resp += "<label>Username (optional):</label>";
-    resp += "<input type='text' name='mqtt_user' value='" + config.mqtt_user + "' placeholder='Leave empty to disable authentication'>";
+    resp += "<input type='text' name='mqtt_user' value='" + html_escape(config.mqtt_user) + "' placeholder='Leave empty to disable authentication'>";
     resp += "<label>Password:</label>";
-    resp += "<input type='password' name='mqtt_pass' value='" + config.mqtt_pass + "' placeholder='Enter password'>";
+    resp += String("<input type='password' name='mqtt_pass' value='' autocomplete='new-password' placeholder='") +
+            (config.mqtt_pass.length() ? "(saved, empty = unchanged)" : "Enter password") + "'>";
+    if (config.mqtt_pass.length())
+        resp += "<label><input type='checkbox' name='mqtt_pass_clear' value='1'> Remove password</label>";
     resp += "<button type='submit'>Update MQTT Settings</button>";
     resp += "</form>";
     resp += "</div>";
@@ -3548,30 +3524,65 @@ void setup_web()
     if (!load_config())
         Serial.println("setup_web ERROR: load_config() failed?");
     
-    server.on("/", handle_index);
-    server.on("/index.html", handle_index);
-    server.on("/sensors.json", handle_sensors_json);
-    server.on("/config.html", handle_config);
-    server.on("/debug.html", handle_debug);
+    const char *headerKeys[] = { "Origin", "Referer" };
+    server.collectHeaders(headerKeys, 2);
+
+    server.on("/", GUARDED(handle_index));
+    server.on("/index.html", GUARDED(handle_index));
+    server.on("/sensors.json", handle_sensors_json);            // read only, also for other programs
+    server.on("/config.html", []() { if (web_auth(true)) handle_config(); });
+    server.on("/debug.html", GUARDED(handle_debug));
     server.on("/licenses.html", handle_licenses);
-    server.on("/update", HTTP_GET, handle_update_page);
-    server.on("/check-update", handle_check_update);
-    server.on("/check-update-insecure", handle_check_update_insecure);
-    server.on("/install-update", HTTP_POST, handle_install_update);
-    server.on("/install-update-insecure", HTTP_POST, handle_install_update_insecure);
-    server.on("/update-progress", handle_update_progress);
-    server.on("/api/reboot", HTTP_POST, handle_api_reboot);
-    server.on("/api/system", handle_api_system);
-    server.on("/log",        handle_log);
-    server.on("/getLogData", handle_get_log_data);
-    server.on("/command",    handle_command);
+    server.on("/update", HTTP_GET, GUARDED(handle_update_page));
+    server.on("/check-update", GUARDED(handle_check_update));
+    server.on("/install-update", HTTP_POST, GUARDED(handle_install_update));
+    server.on("/update-progress", GUARDED(handle_update_progress));
+    server.on("/api/reboot", HTTP_POST, GUARDED(handle_api_reboot));
+    server.on("/api/system", GUARDED(handle_api_system));
+    server.on("/log",        GUARDED(handle_log));
+    server.on("/getLogData", GUARDED(handle_get_log_data));
+    server.on("/command",    GUARDED(handle_command));
     
     server.onNotFound([]() {
         server.send(404, "text/plain", "The content you are looking for was not found.\n");
         Serial.println("404: " + server.uri());
     });
     
-    httpUpdater.setup(&server);
+    // firmware upload (POST /update): same login as the web interface, nothing is written without it
+    static bool upload_allowed = false;
+    server.on("/update", HTTP_POST, []() {
+        if (!web_auth()) return;
+        bool ok = upload_allowed && Update.isFinished() && !Update.hasError();
+        server.sendHeader("Connection", "close");
+        server.send(ok ? 200 : 500, "text/plain", ok ? "OK" : String("Update failed: ") + Update.errorString());
+        upload_allowed = false;
+        if (ok) {
+            delay(1000);
+            ESP.restart();
+        }
+    }, []() {
+        HTTPUpload &upload = server.upload();
+        if (upload.status == UPLOAD_FILE_START) {
+            upload_allowed = web_auth_silent();
+            if (!upload_allowed) {
+                Serial.println("Firmware upload refused: not logged in or foreign page");
+                return;
+            }
+            Serial.println("Firmware upload: " + upload.filename);
+            if (!Update.begin(UPDATE_SIZE_UNKNOWN))
+                Update.printError(Serial);
+        } else if (!upload_allowed) {
+            return;
+        } else if (upload.status == UPLOAD_FILE_WRITE) {
+            if (Update.write(upload.buf, upload.currentSize) != upload.currentSize)
+                Update.printError(Serial);
+        } else if (upload.status == UPLOAD_FILE_END) {
+            if (!Update.end(true))
+                Update.printError(Serial);
+        } else if (upload.status == UPLOAD_FILE_ABORTED) {
+            Update.abort();
+        }
+    });
     server.begin();
 }
 
