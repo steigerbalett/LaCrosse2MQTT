@@ -39,15 +39,20 @@ Set FHEM Mode in the settings to use the serial output from the gateway as a dir
 
 ## First upload
  * Open Chrome or any chromium based browser.
- * Download newest firmware (lacrose2mqtt.YYYY.XX.X.bin) at the [release page](https://github.com/steigerbalett/lacrosse2mqtt/releases).
+ * Download `lacrosse2mqtt.vYYYY.MM.DD.USB-first-flash-0x0.img` from the newest [release](https://github.com/steigerbalett/lacrosse2mqtt/releases).
  * Connect the board with your computer over USB.
- * Open [ESP Web Tools](https://espressif.github.io/esp-launchpad/)
- * Click "connetct" and chose the right COM-Port.
- * Upload the bin file (follow the instuctions).
+ * Open [esptool-js](https://espressif.github.io/esptool-js/), click "Connect" and choose the right COM port.
+ * Flash address `0x0`, choose the downloaded file, click "Program". Press reset when it is done.
 
 ## Firmware update
-Download newest firmware (lacrose2mqtt.YYYY.XX.X.bin) at the [release page](https://github.com/steigerbalett/lacrosse2mqtt/releases).
-The software update can be uploaded via the "Update software" link from the configuration page
+"Check for Updates" on the configuration page installs the newest release.
+Or download `lacrosse2mqtt.vYYYY.MM.DD.bin` from the [release page](https://github.com/steigerbalett/lacrosse2mqtt/releases)
+and upload it via the "Update software" link from the configuration page.
+The `.bin` is only the application, do not flash it via USB.
+
+## Making a release
+Push a tag `vYYYY.MM.DD` (beta: `vYYYY.MM.DD-b1`). The workflow builds the firmware with the tag as version
+and creates a draft release; publish it on the release page. Betas become pre-releases and are not offered by "Check for Updates".
 
 ## Reset WiFi
 Long press (5s) the PRG button

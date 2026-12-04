@@ -1,159 +1,188 @@
 name: Build and Release Firmware
 
+# A pushed tag v<year>.<month>.<day> (e.g. v2026.12.4) or v<...>-b<n> for a beta (e.g. v2026.12.4-b1)
+# builds the firmware and creates a DRAFT release for that tag. Check it and publish it under Releases.
+# - the firmware version is the tag name (LACROSSE2MQTT_VERSION is set from the tag)
+# - betas (tag with '-') become a pre-release; the update check of the devices only offers
+#   the latest full release (GitHub "releases/latest" ignores pre-releases)
+# - files: lacrosse2mqtt.<tag>.bin (update via web interface / update check)
+#          lacrosse2mqtt.<tag>.USB-first-flash-0x0.img (first installation via USB at address 0x0)
+# Started manually (Run workflow) it only builds and keeps the files as artifact.
+
 on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch: null
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  # fixed versions, so a new release of the core or of a library does not break the build unnoticed
+  ESP32_CORE: "4.0.0"
+  LIBRARIES: >-
+    "Adafruit GFX Library@2.0.0"
+    "Adafruit BusIO@1.17.4"
+    "Adafruit SSD1306@2.5.18"
+    "PubSubClient@2.8"
+    "ArduinoJson@7.4.3"
+    "WiFiManager@2.0.17"
+  FQBN: esp32:esp32:ttgo-lora32
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        
+
       - name: Setup Arduino CLI
-        uses: arduino/setup-arduino-cli@v1
-        
+        uses: arduino/setup-arduino-cli@v2
+
       - name: Install ESP32 platform
         run: |
           arduino-cli config init
           arduino-cli config add board_manager.additional_urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
           arduino-cli core update-index
-          arduino-cli core install esp32:esp32
-          
+          arduino-cli core install "esp32:esp32@${ESP32_CORE}"
+
       - name: Install required libraries
         run: |
-          arduino-cli lib install "Adafruit GFX Library"
-          arduino-cli lib install "Adafruit SSD1306"
-          arduino-cli lib install "PubSubClient"
-          arduino-cli lib install "ArduinoJson"
-          arduino-cli lib install "WiFiManager"
-          
-      - name: Verify source files
+          eval "arduino-cli lib install --no-deps $LIBRARIES"
+          arduino-cli lib list
+
+      - name: Version from the tag
+        id: version
         run: |
-          echo "Checking for main source file..."
-          if [ ! -f "lacrosse2mqtt.ino" ]; then
-            echo "Error: lacrosse2mqtt.ino not found!"
-            exit 1
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="$(grep -Po '(?<=#define LACROSSE2MQTT_VERSION ")[^"]+' globals.h)-dev+$(echo "${GITHUB_SHA}" | cut -c1-7)"
           fi
-          echo "Source files found"
-          ls -la *.ino *.cpp *.h 2>/dev/null || true
-          
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Firmware version: $VERSION"
+
       - name: Create sketch directory structure
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p build/lacrosse2mqtt
-          cp *.ino *.cpp *.h build/lacrosse2mqtt/ 2>/dev/null || true
-          ls -la build/lacrosse2mqtt/
-          
+          cp *.ino *.cpp *.h build/lacrosse2mqtt/
+          # the firmware reports the tag as version (web interface, update check, Home Assistant)
+          sed -i "s|^#define LACROSSE2MQTT_VERSION .*|#define LACROSSE2MQTT_VERSION \"${VERSION}\"|" build/lacrosse2mqtt/globals.h
+          grep -n "#define LACROSSE2MQTT_VERSION" build/lacrosse2mqtt/globals.h
+          grep -q "#define LACROSSE2MQTT_VERSION \"${VERSION}\"" build/lacrosse2mqtt/globals.h
+
       - name: Build firmware
         run: |
-          echo "Starting Arduino CLI build..."
-          arduino-cli compile --fqbn esp32:esp32:ttgo-lora32 \
+          arduino-cli compile --fqbn "$FQBN" \
             --build-property "build.partitions=huge_app" \
             --build-property "upload.maximum_size=3145728" \
             --build-property "build.flash_mode=qio" \
             --build-property "build.flash_freq=80m" \
             --output-dir build/output \
-            --verbose \
             build/lacrosse2mqtt
-          
-      - name: Find and rename binary
-        run: |
-          FIRMWARE_PATH="build/output/lacrosse2mqtt.ino.bin"
-          OUTPUT_NAME="lacrosse2mqtt.${{ github.ref_name }}.bin"
-          echo "Looking for firmware at: $FIRMWARE_PATH"
-          if [ ! -f "$FIRMWARE_PATH" ]; then
-            echo "Error: Firmware not found at $FIRMWARE_PATH"
-            echo "Build directory contents:"
-            ls -laR build/ || echo "Build directory does not exist"
-            exit 1
-          fi
-          cp "$FIRMWARE_PATH" "$OUTPUT_NAME"
-          echo "Created: $OUTPUT_NAME"
-          ls -lh "$OUTPUT_NAME"
-          sha256sum "$OUTPUT_NAME"
-          
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: lacrosse2mqtt.${{ github.ref_name }}.bin
-          body: |
-            ## LaCrosse2MQTT ${{ github.ref_name }}
+          ls -l build/output
 
-            Custom Firmware for Heltec WiFi LoRa 32 V2 to receive LaCrosse sensor data and publish them via MQTT
-            (Let's say it's some kind of a LaCrosseGateway32 then)
-            ---
-
-            ## 🔌 Flashing the Heltec Board via ESPWebTool
-
-            Flash the firmware directly from your browser — no local tools or drivers needed.
-
-            ### Requirements
-            - **Browser:** Google Chrome or Microsoft Edge (latest version)
-            - **Cable:** USB cable connected to your Heltec board
-
-            ### Steps
-
-            1. **Download** the latest `.bin` firmware file from the **Assets** section of this release.
-            2. **Connect** your Heltec board to your computer via USB.
-            3. **Open** [https://espressif.github.io/esptool-js/](https://espressif.github.io/esptool-js/) in Chrome or Edge.
-            4. Click **Connect** and select the correct COM / serial port of your Heltec board from the popup.
-            5. Under **Flash Address**, enter:
-               - `0x1000` → Heltec WiFi LoRa 32 **V2** (ESP32)
-               - `0x0` → Heltec WiFi LoRa 32 **V3** (ESP32-S3)
-            6. Click **Choose File** and select the downloaded `.bin` file.
-            7. Click **Program** and wait until the progress bar reaches 100 %.
-            8. Press the **Reset** button on the board once flashing is complete.
-
-            ⚠️ **Tip:** If the board is not detected, hold the **BOOT** button while plugging in the USB cable to enter flash mode manually.
-
-            ### Update Methods
-            
-            #### Method 1: Web Interface (Recommended)
-            1. Download the .bin file below
-            2. Open your device web interface at http://lacrosse2mqtt.local
-            3. Navigate to Configuration and click Check for Updates
-            4. The system will automatically detect and install this version
-            
-            #### Method 2: Manual Upload
-            1. Download the .bin file below
-            2. Go to http://your-device-ip/update
-            3. Select the downloaded file and upload
-
-            #### Method 3: Manual Upload over ESPWebTool
-            (see above)
-            
-            ### Hardware Support
-            - TTGO LoRa32 V2.1 (4MB Flash required)
-            - Heltec WiFi LoRa 32 V2
-            
-            ### Build Information
-            - **Platform:** ESP32
-            - **Framework:** Arduino Core 3.3.7
-            - **Partition Scheme:** huge_app (3MB App / 1MB SPIFFS)
-            - **Firmware Size:** ~1.4 MB
-            - **Build Date:** ${{ github.event.head_commit.timestamp }}
-            - **Commit:** ${{ github.sha }}
-            
-            ### Supported Sensors
-            - LaCrosse IT+ (TX29, TX27, TX25)
-            - WH1080 weather stations
-            - TX35/TX38 IT sensors
-            - WS1600 weather stations
-            - WT440XH sensors
-            - TX22-IT, EMT7110, WH24, WH25, HP1000, WH65B
-            
-            ### Important Notes
-            This firmware uses the huge_app partition scheme for larger program space.
-            
-            ### Changes
-            See commit history for details.
-          draft: false
-          prerelease: false
+      - name: Collect firmware files
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p dist
+          APP=build/output/lacrosse2mqtt.ino.bin
+          MERGED=build/output/lacrosse2mqtt.ino.merged.bin
+          [ -f "$APP" ] || { echo "Firmware not found: $APP"; exit 1; }
+          if [ ! -f "$MERGED" ]; then    # older cores: merge bootloader, partitions, boot_app0 and app ourselves
+            BOOTAPP0=$(find ~/.arduino15/packages/esp32/hardware/esp32 -name boot_app0.bin | head -n1)
+            ESPTOOL=$(find ~/.arduino15/packages/esp32/tools/esptool_py -maxdepth 2 -name 'esptool' -type f | head -n1)
+            "$ESPTOOL" --chip esp32 merge-bin -o "$MERGED" \
+              0x1000 build/output/lacrosse2mqtt.ino.bootloader.bin \
+              0x8000 build/output/lacrosse2mqtt.ino.partitions.bin \
+              0xe000 "$BOOTAPP0" \
+              0x10000 "$APP"
+          fi
+          # only the update file ends with .bin: the update check of the devices takes the first .bin of the release
+          cp "$APP" "dist/lacrosse2mqtt.${VERSION}.bin"
+          cp "$MERGED" "dist/lacrosse2mqtt.${VERSION}.USB-first-flash-0x0.img"
+          ls -l dist
+          sha256sum dist/*
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lacrosse2mqtt-${{ steps.version.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download firmware
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          ## LaCrosse2MQTT ${VERSION}
+
+          Firmware for the TTGO LoRa32 V2.1 / Heltec WiFi LoRa 32 V2 (ESP32 with SX1276) to receive LaCrosse sensor data and publish it via MQTT.
+
+          | File | Use |
+          |---|---|
+          | \`lacrosse2mqtt.${VERSION}.bin\` | Update of a running device (web interface or *Check for Updates*) |
+          | \`lacrosse2mqtt.${VERSION}.USB-first-flash-0x0.img\` | First installation via USB, flash at address **0x0** |
+
+          ### First installation via USB (browser)
+
+          1. Download \`lacrosse2mqtt.${VERSION}.USB-first-flash-0x0.img\` from the **Assets** below.
+          2. Connect the board via USB and open https://espressif.github.io/esptool-js/ in Chrome or Edge.
+          3. Click **Connect** and select the serial port of the board.
+          4. Flash address **0x0**, choose the downloaded file, click **Program**.
+          5. Press **Reset** when the progress bar reaches 100 %.
+
+          If the board is not detected, hold the **BOOT/PRG** button while plugging in the USB cable.
+          The file contains bootloader, partition table and firmware, a full flash erases the saved settings.
+
+          ### Update of a running device
+
+          - **Check for Updates** on the configuration page finds and installs the latest full release, or
+          - download \`lacrosse2mqtt.${VERSION}.bin\` and upload it at http://<device-ip>/update.
+
+          Do not use the \`.bin\` for USB at 0x0 or 0x1000: it is only the application, the board does not start with it.
+
+          ### Build
+
+          - Arduino ESP32 core ${ESP32_CORE}, board \`${FQBN}\`, partitions huge_app (3 MB app)
+          - Commit ${GITHUB_SHA}
+          EOF
+          cat notes.md
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -l dist
+          if gh release view "$TAG" >/dev/null 2>&1; then   # workflow started again: replace the files
+            gh release upload "$TAG" dist/* --clobber
+          else
+            PRE=""
+            case "$TAG" in *-*) PRE="--prerelease" ;; esac
+            gh release create "$TAG" dist/* --draft $PRE --verify-tag \
+              --title "LaCrosse2MQTT $TAG" --notes-file notes.md --generate-notes
+          fi

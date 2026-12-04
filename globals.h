@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <Arduino.h>
 
-#define LACROSSE2MQTT_VERSION "v2026.11.28-b2"
+#define LACROSSE2MQTT_VERSION "v2026.11.29"   // the release workflow replaces it with the tag name
 
 /* if not heltec_lora_32_v2 board... */
 #ifndef WIFI_LoRa_32_V2

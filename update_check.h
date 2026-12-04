@@ -372,6 +372,21 @@ int comparePreRelease(String pr1, String pr2) {
         return 0;
     }
     
+    // Kurzformen der Tags: a1 = alpha 1, b2 = beta 2 (z.B. v2026.12.4-b2)
+    if (type1 < 0 && pr1.length() > 1 && (pr1[0] == 'a' || pr1[0] == 'b') && isDigit(pr1[1])) {
+        type1 = (pr1[0] == 'a') ? 1 : 2;
+        num1 = pr1.substring(1).toInt();
+    }
+    if (type2 < 0 && pr2.length() > 1 && (pr2[0] == 'a' || pr2[0] == 'b') && isDigit(pr2[1])) {
+        type2 = (pr2[0] == 'a') ? 1 : 2;
+        num2 = pr2.substring(1).toInt();
+    }
+    if (type1 >= 0 && type2 >= 0) {
+        if (type1 != type2) return (type1 < type2) ? -1 : 1;
+        if (num1 != num2) return (num1 < num2) ? -1 : 1;
+        return 0;
+    }
+
     // Fallback: Lexikographischer Vergleich
     if (pr1 < pr2) return -1;
     if (pr1 > pr2) return 1;
