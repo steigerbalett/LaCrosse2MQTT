@@ -1,0 +1,42 @@
+name: Check build versions
+
+# Weekly: compares ESP32_CORE and LIBRARIES in release.yml with the newest releases
+# and opens (or updates) one issue when newer versions are available.
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'    # Monday 05:17 UTC
+  workflow_dispatch: null
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Compare versions
+        run: python3 .github/scripts/check_versions.py report.md
+
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Newer ESP32 core / library versions for the release build"
+        run: |
+          NUMBER=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
+            --jq ".[] | select(.title == \"$TITLE\") | .number" | head -n1)
+          if [ ! -s report.md ]; then
+            echo "All versions are up to date."
+            exit 0
+          fi
+          if [ -n "$NUMBER" ]; then
+            gh issue edit "$NUMBER" --body-file report.md
+            echo "Updated issue #$NUMBER"
+          else
+            gh issue create --title "$TITLE" --body-file report.md
+          fi
