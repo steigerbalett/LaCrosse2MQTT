@@ -21,8 +21,13 @@ bool SX127x::Receive(byte &length)
 {
     byte len = FRAME_LENGTH;
     byte i = 0;
-    if (! ready())
+    if (! ready()) {
+        /* change the data rate only while no frame is being received or waiting in the FIFO */
+        if (!(ReadReg(REG_IRQFLAGS1) & RF_IRQFLAGS1_SYNCADDRESSMATCH) &&
+            (ReadReg(REG_IRQFLAGS2) & RF_IRQFLAGS2_FIFOEMPTY))
+            ApplyRate();
         return false;
+    }
 
     while (ReadReg(REG_IRQFLAGS2) & RF_IRQFLAGS2_PAYLOADREADY) {
         byte bt = GetByteFromFifo();
@@ -67,6 +72,7 @@ void SX127x::EnableReceiver(bool enable, int len)
         return;
     }
     /* enable... */
+    ApplyRate();
     WriteReg(REG_OPMODE, (ReadReg(REG_OPMODE) & RF_OPMODE_MASK) | RF_OPMODE_RECEIVER);
     WriteReg(REG_FIFOTHRESH, RF_FIFOTHRESH_TXSTARTCONDITION_FIFONOTEMPTY | (len - 1));
     WriteReg(REG_PAYLOADLENGTH, len);
@@ -159,19 +165,20 @@ SX127x::SX127x(byte ss, byte reset)
 {
     m_reset = reset;
     m_ss = ss;
-    m_datarate = 0;
+    m_rate = 0;
+    m_rate_req = _rates[0];
     m_frequency = 868250;
     m_payloadready = false;
     active_rate_count = 0;
     current_rate_index = 0;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 5; i++) {
         active_rates[i] = 0;
     }
 }
 
 int SX127x::GetDataRate()
 {
-    return _rates[m_datarate];
+    return m_rate;
 }
 
 int8_t SX127x::GetRSSI()
@@ -215,21 +222,24 @@ void SX127x::SetActiveDataRates(bool rate_17241, bool rate_9579, bool rate_8842,
 
 void SX127x::SetRate(int rate)
 {
-    // Finde den Index der Rate im _rates Array
-    for (int i = 0; i < sizeof(_rates) / sizeof(_rates[0]); i++) {
-        if (_rates[i] == rate) {
-            m_datarate = i;
-            break;
-        }
-    }
-    
+    // Only request the rate here. Writing the registers while a frame is being
+    // received would decode it with the wrong rate (see seife/lacrosse2mqtt 9bf4a2e).
+    m_rate_req = rate;
+}
+
+void SX127x::ApplyRate()
+{
+    if (m_rate_req == m_rate || m_rate_req <= 0)
+        return;
+
     // Berechne und setze BitRate Register
-    unsigned long br = 32000000L / rate;
+    unsigned long br = 32000000L / m_rate_req;
     WriteReg(REG_BITRATEMSB, br >> 8);
     WriteReg(REG_BITRATELSB, br);
-    
+    m_rate = m_rate_req;
+
     if (!config.fhem_mode) {
-        Serial.printf("SetRate: %d bps (BR=0x%04X)\n", rate, (unsigned int)br);
+        Serial.printf("SetRate: %d bps (BR=0x%04X)\n", m_rate, (unsigned int)br);
     }
 }
 

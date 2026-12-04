@@ -10,14 +10,15 @@ class SX127x {
 private:
     byte m_ss;
     byte m_reset;
-    byte m_datarate;
+    int m_rate;          // data rate the receiver is set to (bps, 0 = not set yet)
+    int m_rate_req;      // requested data rate, written by ApplyRate() while no frame is pending
     unsigned long m_frequency;
     uint8_t m_payload[PAYLOAD_SIZE];
     bool m_payloadready;
     byte m_rssi;
     
     // Active data rates configuration
-    int active_rates[3];
+    int active_rates[5];
     int active_rate_count;
     int current_rate_index;
 
@@ -27,6 +28,7 @@ private:
     byte ReadReg(byte addr);
     void WriteReg(byte addr, byte value);
     void SetRate(int rate);
+    void ApplyRate();
 
 public:
     SX127x(byte ss, byte reset = (byte)-1);
