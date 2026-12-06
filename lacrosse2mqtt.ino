@@ -56,6 +56,9 @@ const int interval = 20; // Fallback
 int freq = 868290;
 
 unsigned long last_reconnect;
+// A failed MQTT connect blocks the loop until the TCP/DNS timeout and no radio frame is read
+// meanwhile, so the pause grows after each failure: 5, 10, 20 ... 60 s.
+unsigned long reconnect_delay = 5000;
 unsigned long last_switch = 0;
 bool littlefs_ok;
 bool mqtt_ok;
@@ -282,8 +285,9 @@ void check_repeatedjobs()
             hass_cfg[i] = 0;
         
         last_reconnect = 0;
+        reconnect_delay = 5000;
     }
-    if (!mqtt_client.connected() && now - last_reconnect > 5 * 1000) {
+    if (!mqtt_client.connected() && now - last_reconnect > reconnect_delay) {
         if (mqtt_server_set) {
             const char *user = NULL;
             const char *pass = NULL;
@@ -306,9 +310,11 @@ void check_repeatedjobs()
                 
                 for (int i = 0; i < SENSOR_NUM; i++)
                     hass_cfg[i] = 0;
+                reconnect_delay = 5000;
             } else {
-               Serial.println("FAILED");
-                logAppend("SYS: MQTT reconnect FAILED");
+                reconnect_delay = min(reconnect_delay * 2, 60000UL);
+                Serial.printf("FAILED, next try in %lu s\n", reconnect_delay / 1000);
+                logAppend("SYS: MQTT reconnect FAILED, next try in " + String(reconnect_delay / 1000) + " s");
             }
         }
         last_reconnect = now;

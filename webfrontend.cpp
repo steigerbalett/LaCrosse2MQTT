@@ -30,22 +30,33 @@ static char   textLogBuffer[TEXT_LOG_SIZE];
 static int    textLogHead = 0;
 static int    textLogTail = 0;
 
-void logAppend(const String& line) {
-    String entry = line + "\n";
-    for (char c : entry) {
-        textLogBuffer[textLogHead] = c;
-        textLogHead = (textLogHead + 1) % TEXT_LOG_SIZE;
-        if (textLogHead == textLogTail)
-            textLogTail = (textLogTail + 1) % TEXT_LOG_SIZE;
-    }
+static void logAppendChar(char c) {
+    textLogBuffer[textLogHead] = c;
+    textLogHead = (textLogHead + 1) % TEXT_LOG_SIZE;
+    if (textLogHead == textLogTail)
+        textLogTail = (textLogTail + 1) % TEXT_LOG_SIZE;
 }
 
+void logAppend(const String& line) {
+    for (char c : line)
+        logAppendChar(c);
+    logAppendChar('\n');
+}
+
+// copies the new text in at most two blocks into a String of the right size
+// (before: one String growth per character, up to 4096 per call)
 String logGetNew() {
     String result;
-    while (textLogTail != textLogHead) {
-        result += textLogBuffer[textLogTail];
-        textLogTail = (textLogTail + 1) % TEXT_LOG_SIZE;
+    int len = (textLogHead - textLogTail + TEXT_LOG_SIZE) % TEXT_LOG_SIZE;
+    if (len == 0 || !result.reserve(len))
+        return result;
+    if (textLogTail < textLogHead) {
+        result.concat(textLogBuffer + textLogTail, len);
+    } else {
+        result.concat(textLogBuffer + textLogTail, TEXT_LOG_SIZE - textLogTail);
+        result.concat(textLogBuffer, textLogHead);
     }
+    textLogTail = textLogHead;
     return result;
 }
 
@@ -906,7 +917,7 @@ s += "<script>"
 
 // updateSensorData() Funktion
 "function updateSensorData(){"
-"if(!autoRefreshEnabled)return;"
+"if(!autoRefreshEnabled||document.hidden)return;"
 "fetch('/sensors.json').then(r=>r.json()).then(data=>{"
 
 // Spalten-Erkennung
@@ -1086,6 +1097,8 @@ s += "<script>"
 "startAutoRefresh();"
 "setTimeout(updateSensorData,1000);"
 "});"
+// no requests while the tab is in the background, fresh values when it is shown again
+"document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateSensorData();});"
 
 // Update Check mit Downgrade-Option
 "function checkForUpdate(){"
@@ -3466,7 +3479,7 @@ void handle_log() {
             "r.open('GET','getLogData?nc='+Math.random(),true);"
             "r.send();"
             "}"
-            "setTimeout('getLogData()',500);"
+            "setTimeout('getLogData()',document.hidden?5000:500);"
             "};"
             "</script>"
             "<body onload='run()'>";
