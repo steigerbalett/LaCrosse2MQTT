@@ -667,7 +667,7 @@ void handle_sensors_json() {
 
 static void add_header(String &s, const String &title)
 {
-    s = "<!DOCTYPE html><html><head>"
+    s = "<!DOCTYPE html><html lang='en'><head>"
         "<meta charset='UTF-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>";
     
@@ -699,8 +699,8 @@ s += "<script>"
 "{l:'Pressure',g:num('pressure',' hPa')},"
 "{l:'UV index',g:num('uv','')},"
 "{l:'Light',g:num('light_lux',' lx')},"
-"{l:'Battery',a:1,g:x=>(x.batlo?'<span class=\"batt-weak\">weak</span>':'<span class=\"batt-ok\">ok</span>')+(x.init?' <span class=\"init-new\" title=\"new battery, ID may change\">new</span>':'')},"
-"{l:'Last seen',a:1,g:x=>'<span class=\"'+(x.age>300000?'stale':'')+'\">'+ago(x.age)+'</span>'},"
+"{l:'Battery',a:1,x:1,g:x=>(x.batlo?'<span class=\"batt-weak\">weak</span>':'<span class=\"batt-ok\">ok</span>')+(x.init?' <span class=\"init-new\" title=\"new battery, ID may change\">new</span>':'')},"
+"{l:'Last seen',a:1,x:1,g:x=>'<span class=\"'+(x.age>300000?'stale':'')+'\">'+ago(x.age)+'</span>'},"
 "{l:'ID',a:1,g:x=>esc(x.id)},"
 "{l:'ID hex',a:1,t:1,g:x=>esc(x.id_hex)},"
 "{l:'Ch',a:1,t:1,g:x=>esc(x.ch)},"
@@ -711,7 +711,7 @@ s += "<script>"
 "const t=document.getElementById('sensor-table');"
 "if(t){t.tHead.rows[0].innerHTML=shown.map(c=>'<th'+(c.t?' class=\"tech\"':'')+'>'+c.l+'</th>').join('');"
 "const b=document.getElementById('sensor-tbody');"
-"b.innerHTML=list.length?list.map(x=>'<tr>'+shown.map(c=>{const v=c.g(x);return '<td data-label=\"'+c.l+'\" class=\"'+(c.t?'tech ':'')+(v===null?'empty':'')+'\">'+(v===null?'–':'<span>'+v+'</span>')+'</td>';}).join('')+'</tr>').join(''):'<tr><td>No sensors received yet.</td></tr>';}"
+"b.innerHTML=list.length?list.map(x=>'<tr>'+shown.map(c=>{const v=c.g(x);return '<td data-label=\"'+c.l+'\" class=\"'+(c.t?'tech ':'')+(v===null?'empty':'')+'\">'+(v===null?'–':'<span'+(c.x?'':' translate=\"no\"')+'>'+v+'</span>')+'</td>';}).join('')+'</tr>').join(''):'<tr><td>No sensors received yet.</td></tr>';}"
 
 // System Status
 "const ss=document.getElementById('system-status');if(ss){"
@@ -1098,6 +1098,14 @@ s += "<script>"
         ".card-full { "
             "grid-column: 1 / -1; "
         "}"
+        ".cfg-group { grid-column: 1 / -1; margin: 12px 0 0; } "
+        ".cfg-group h2 { margin: 0; } .cfg-group p { margin: 2px 0 0; } "
+        ".save-bar { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; "
+            "margin: 16px 0; padding: 12px 16px; background: var(--card-background-color); "
+            "border: 1px solid var(--divider-color); border-radius: 8px; box-shadow: 0 -2px 8px rgba(0,0,0,0.2); } "
+        ".save-bar span { flex: 1 1 200px; margin: 0; } .save-bar button { margin: 0; min-width: 140px; } "
+        ".save-bar .dirty { color: var(--warning-color); font-weight: 600; } "
+        ".save-bar .discard { color: var(--secondary-text-color); } "
                 "table { "
             "border-collapse: collapse; "
             "width: 100%; "
@@ -2535,34 +2543,13 @@ if (any_active && interval_sec > 0) {
 
     resp += "</div>";
 
+    resp += "<form method='post' action='/config.html' id='cfg'>";
+    resp += "<input type='hidden' name='proto_form' value='1'>";   // protocol checkboxes are evaluated also when all are off
     resp += "<div class='card-grid'>";
     
-    resp += "<div class='card'>";
-    resp += "<h2>Sensor Configuration</h2>";
-    resp += "<form method='post' action='/config.html'>";
-    resp += "<label>ID (0-255):</label>";
-    resp += "<input type='number' name='id' min='0' max='255' placeholder='Enter sensor ID'>";
-    resp += "<label>Name:</label>";
-    resp += "<input type='text' name='name' placeholder='Enter friendly name'>";
-    resp += "<button type='submit'>Add/Update Sensor Name</button>";
-    resp += "</form>";
-    resp += "</div>";
-    
-    resp += "<div class='card'>";
-    resp += "<h2>Web Interface Password</h2>";
-    resp += "<p class='info-text'>Login with user <b>admin</b>. Also needed for the firmware upload. Takes effect at once, after saving also after a restart.</p>";
-    resp += "<form method='post' action='/config.html'>";
-    resp += String("<input type='password' name='web_pass' value='' autocomplete='new-password' placeholder='") +
-            (config.web_pass.length() ? "saved, leave empty to keep it" : "no password set") + "'>";
-    if (config.web_pass.length())
-        resp += "<label><input type='checkbox' name='web_pass_clear' value='1'> Remove password</label>";
-    resp += "<button type='submit'>Update Password</button>";
-    resp += "</form>";
-    resp += "</div>";
-
+    resp += "<div class='cfg-group'><h2>Connection</h2><p class='info-text'>Where the gateway sends its data.</p></div>";
     resp += "<div class='card'>";
     resp += "<h2>MQTT Server Configuration</h2>";
-    resp += "<form method='post' action='/config.html'>";
     resp += "<label>FQDN / IP Address:</label>";
     resp += "<input type='text' name='mqtt_server' value='" + html_escape(config.mqtt_server) + "' placeholder='mqtt.example.com'>";
     resp += "<label>Port:</label>";
@@ -2574,78 +2561,10 @@ if (any_active && interval_sec > 0) {
             (config.mqtt_pass.length() ? "saved, leave empty to keep it" : "no password set") + "'>";
     if (config.mqtt_pass.length())
         resp += "<label><input type='checkbox' name='mqtt_pass_clear' value='1'> Remove password</label>";
-    resp += "<button type='submit'>Update MQTT Settings</button>";
-    resp += "</form>";
     resp += "</div>";
     
-    resp += "<div class='card'>";
-    resp += "<h2>Display Settings</h2>";
-    resp += "<form method='post' action='/config.html'>";
-    resp += "<div class='radio-group'>";
-    resp += "  <div class='radio-item'>";
-    resp += "    <label>";
-    resp += "      <input type='radio' name='display' value='1'" + (config.display_on ? checked : "") + "/>";
-    resp += "      Always On";
-    resp += "    </label>";
-    resp += "  </div>";
-    resp += "  <div class='radio-item'>";
-    resp += "    <label>";
-    resp += "      <input type='radio' name='display' value='0'" + (!config.display_on ? checked : "") + "/>";
-    resp += "      Auto-Off (5 min timeout)";
-    resp += "    </label>";
-    resp += "  </div>";
-    resp += "</div>";
-    resp += "<button type='submit'>Update Display</button>";
-    resp += "</form>";
-    resp += "</div>";
-    
-    resp += "<div class='card'>";
-    resp += "<h2>Home Assistant</h2>";
-    resp += "<form method='post' action='/config.html'>";
-    resp += "<div class='radio-group'>";
-    resp += "  <div class='radio-item'>";
-    resp += "    <label>";
-    resp += "      <input type='radio' name='ha_disc' value='1'" + (config.ha_discovery ? checked : "") + "/>";
-    resp += "      Enable Auto-Discovery";
-    resp += "    </label>";
-    resp += "    <div class='option-description'>Automatically register sensors in Home Assistant via MQTT discovery</div>";
-    resp += "  </div>";
-    resp += "  <div class='radio-item'>";
-    resp += "    <label>";
-    resp += "      <input type='radio' name='ha_disc' value='0'" + (!config.ha_discovery ? checked : "") + "/>";
-    resp += "      Disable";
-    resp += "    </label>";
-    resp += "  </div>";
-    resp += "</div>";
-    resp += "<button type='submit'>Update Home Assistant</button>";
-    resp += "</form>";
-    resp += "</div>";
-    
-    resp += "<div class='card'>";
-    resp += "<h2>Screensaver Settings</h2>";
-    resp += "<form method='post' action='/config.html'>";
-    resp += "<div class='radio-group'>";
-    resp += "  <div class='radio-item'>";
-    resp += "    <label>";
-    resp += "      <input type='radio' name='screensaver_mode' value='1'" + (config.screensaver_mode ? checked : "") + "/>";
-    resp += "      Enable Screensaver";
-    resp += "    </label>";
-    resp += "    <div class='option-description'>Show starfield animation after 5 minutes of inactivity</div>";
-    resp += "  </div>";
-    resp += "  <div class='radio-item'>";
-    resp += "    <label>";
-    resp += "      <input type='radio' name='screensaver_mode' value='0'" + (!config.screensaver_mode ? checked : "") + "/>";
-    resp += "      Disable";
-    resp += "    </label>";
-    resp += "  </div>";
-    resp += "</div>";
-    resp += "<button type='submit'>Update Screensaver</button>";
-    resp += "</form>";
-    resp += "</div>";
-
     resp += "<div class=\"card\">";
     resp += "<h2>MQTT Topic Settings</h2>";
-    resp += "<form method='post' action='/config.html'>";
     resp += "<div class=\"radio-group\">";
     resp += "<div class=\"radio-item\">";
     resp += "<label>";
@@ -2666,35 +2585,29 @@ if (any_active && interval_sec > 0) {
     resp += "<div class=\"option-description\">Publish to lacrosse/id/30/temp (default)</div>";
     resp += "</div>";
     resp += "</div>";
-    resp += "<button type=\"submit\">Update MQTT Topics</button>";
-    resp += "</form>";
     resp += "</div>";
 
     resp += "<div class='card'>";
-    resp += "<h2>Debug Settings</h2>";
-    resp += "<form method='post' action='/config.html'>";
+    resp += "<h2>Home Assistant</h2>";
     resp += "<div class='radio-group'>";
     resp += "  <div class='radio-item'>";
     resp += "    <label>";
-    resp += "      <input type='radio' name='debug_mode' value='1'" + (config.debug_mode ? checked : "") + "/>";
-    resp += "      Enable Debug Mode";
+    resp += "      <input type='radio' name='ha_disc' value='1'" + (config.ha_discovery ? checked : "") + "/>";
+    resp += "      Enable Auto-Discovery";
     resp += "    </label>";
-    resp += "    <div class='option-description'>Show RAW frame data in serial console for troubleshooting</div>";
+    resp += "    <div class='option-description'>Automatically register sensors in Home Assistant via MQTT discovery</div>";
     resp += "  </div>";
     resp += "  <div class='radio-item'>";
     resp += "    <label>";
-    resp += "      <input type='radio' name='debug_mode' value='0'" + (!config.debug_mode ? checked : "") + "/>";
+    resp += "      <input type='radio' name='ha_disc' value='0'" + (!config.ha_discovery ? checked : "") + "/>";
     resp += "      Disable";
     resp += "    </label>";
     resp += "  </div>";
     resp += "</div>";
-    resp += "<button type='submit'>Update Debug Mode</button>";
-    resp += "</form>";
-    resp += "</div>";    
-
+    resp += "</div>";
+    
     resp += "<div class='card'>";
     resp += "<h2>FHEM Mode</h2>";
-    resp += "<form method='post' action='/config.html'>";
     resp += "<div class='radio-group'>";
     resp += "  <div class='radio-item'>";
     resp += "    <label>";
@@ -2710,8 +2623,6 @@ if (any_active && interval_sec > 0) {
     resp += "    </label>";
     resp += "  </div>";
     resp += "</div>";
-    resp += "<button type='submit'>Update FHEM Mode</button>";
-    resp += "</form>";
 
     // L9: one card for FHEM; the TCP server details follow the switch in the same card
     if (config.fhem_mode) {
@@ -2719,7 +2630,6 @@ if (any_active && interval_sec > 0) {
     resp += "<p>Status: " + FHEMConnector::getClientStatusHTML() + "</p>";
     resp += "<p>Connected clients: <strong>" + String(FHEMConnector::getActiveClientCount()) + " / 4</strong></p>";
     resp += "<p>Format: <strong>" + FHEMConnector::getCurrentFormatName() + "</strong></p>";
-    resp += "<form method='post' action='/config.html'>";
     resp += "<div class='radio-group'>";
     resp += "<div class='radio-item'>";
     resp += "<label>";
@@ -2727,8 +2637,8 @@ if (any_active && interval_sec > 0) {
     resp += "JeeLink (OK 9 ID Channel Temp...)";
     resp += "</label>";
     resp += "<div class='option-description'>";
-    resp += "FHEM:<br><code>define myLGW JeeLink " + WiFi.localIP().toString() + ":81</code><br>";
-    resp += "USB: <code>define myLGW JeeLink /dev/ttyUSB0@115200</code>";
+    resp += "FHEM:<br><code translate='no'>define myLGW JeeLink " + WiFi.localIP().toString() + ":81</code><br>";
+    resp += "USB: <code translate='no'>define myLGW JeeLink /dev/ttyUSB0@115200</code>";
     resp += "</div>";
     resp += "</div>";
     resp += "<div class='radio-item'>";
@@ -2737,35 +2647,25 @@ if (any_active && interval_sec > 0) {
     resp += "LaCrosseGateway (ID Channel Temp...)";
     resp += "</label>";
     resp += "<div class='option-description'>";
-    resp += "FHEM:<br><code>define myLGW LaCrosseGateway " + WiFi.localIP().toString() + ":81</code>";
+    resp += "FHEM:<br><code translate='no'>define myLGW LaCrosseGateway " + WiFi.localIP().toString() + ":81</code>";
     resp += "</div>";
     resp += "</div>";
     resp += "</div>";
-    resp += "<button type='submit' style='margin-top:8px;'>Update Format</button>";
-    resp += "</form>";
     resp += "</div>";
     } else {
         resp += "<p class='info-text'>With FHEM mode enabled, FHEM connects to port 81 of this gateway.</p>";
         resp += "</div>";
     }
 
+    resp += "<div class='cfg-group'><h2>Sensors</h2><p class='info-text'>Names and the radio protocols the gateway listens for.</p></div>";
     resp += "<div class='card'>";
-    resp += "<h2>⏱️ Protocol Switching Settings</h2>";
-    resp += "<form method='post' action='/config.html'>";
-    resp += "<label>Toggle Interval (seconds):</label>";
-    resp += "<div class='option-description'>Time in seconds before switching to next protocol (5-300 seconds)</div>";
-    resp += "<input type='number' name='toggle_interval' min='5' max='300' value='";
-    resp += String(config.toggle_interval_ms / 1000);
-    resp += "' placeholder='30'>";
-    resp += "<div style='margin-top: 8px;'>";
-    resp += "<span class='info-text' style='font-size: 12px; color: var(--secondary-text-color);'>";
-    resp += "Current: " + String(config.toggle_interval_ms / 1000) + " seconds";
-    resp += "</span>";
+    resp += "<h2>Sensor Configuration</h2>";
+    resp += "<label>ID (0-255):</label>";
+    resp += "<input type='number' name='id' min='0' max='255' placeholder='Enter sensor ID'>";
+    resp += "<label>Name:</label>";
+    resp += "<input type='text' name='name' placeholder='Enter friendly name'>";
     resp += "</div>";
-    resp += "<button type=\"submit\">Update Interval</button>";
-    resp += "</form>";
-    resp += "</div>";
-
+    
     resp += "<div class='card card-full'>";
 resp += "<h2>📡 Protocol Settings</h2>";
 resp += "<p class='info-text'>Enable or disable support for specific sensor protocols. Protocols are grouped by data rate.</p>";
@@ -2779,7 +2679,6 @@ resp += "<strong>✓ Live Configuration:</strong> Protocol changes take effect i
 resp += "</p>";
 resp += "</div>";
 
-resp += "<form method='post' action='/config.html'>";
 
 // ========== 17.241 kbps Grid ==========
 resp += "<div style='margin: 20px 0; padding: 16px; background-color: rgba(3, 169, 244, 0.05); border-radius: 8px; border-left: 4px solid var(--primary-color);'>";
@@ -2793,7 +2692,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_lacrosse' value='1'";
 if (config.proto_lacrosse) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>LaCrosse IT+</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>TX29-IT, TX27-IT, TX25-U, TX29DTH-IT sensors</div>";
@@ -2806,7 +2705,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_wh24' value='1'";
 if (config.proto_wh24) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>WH24 Weather Sensor</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>WH24 outdoor sensor at 868.300 MHz</div>";
@@ -2819,7 +2718,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_wh25' value='1'";
 if (config.proto_wh25) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>WH25 Pressure Sensor</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Barometric pressure sensor at 868.300 MHz</div>";
@@ -2841,7 +2740,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_tx35it' value='1'";
 if (config.proto_tx35it) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>TX35-IT/TX35DTH-IT</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Temperature/Humidity sensors</div>";
@@ -2863,7 +2762,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_tx38it' value='1'";
 if (config.proto_tx38it) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>TX38-IT Indoor</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Indoor temperature sensors</div>";
@@ -2885,7 +2784,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_wh1080' value='1'";
 if (config.proto_wh1080) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>WH1080 Weather Station</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Complete weather station with wind, rain, temperature</div>";
@@ -2898,7 +2797,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_ws1600' value='1'";
 if (config.proto_ws1600) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>WS1600 Weather</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Weather sensors with multi-channel</div>";
@@ -2911,7 +2810,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_wt440xh' value='1'";
 if (config.proto_wt440xh) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>WT440XH Temp/Humidity</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Compact temperature/humidity sensors</div>";
@@ -2924,7 +2823,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_tx22it' value='1'";
 if (config.proto_tx22it) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>TX22-IT Weather Station</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Complete weather station</div>";
@@ -2937,7 +2836,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_emt7110' value='1'";
 if (config.proto_emt7110) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>EMT7110 Energy Meter</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Energy meter with power/energy data</div>";
@@ -2950,7 +2849,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_hp1000' value='1'";
 if (config.proto_hp1000) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>HP1000 Weather Station</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Weather station with UV, Light, Pressure at 868.300 MHz</div>";
@@ -2963,7 +2862,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_wh65b' value='1'";
 if (config.proto_wh65b) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>WH65B Weather Station</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Weather station with UV, Light at 868.300 MHz</div>";
@@ -2985,7 +2884,7 @@ resp += "<div style='background-color: var(--card-background-color); border: 1px
 resp += "<label style='display: flex; align-items: flex-start; cursor: pointer; margin: 0;'>";
 resp += "<input type='checkbox' name='proto_w136' value='1'";
 if (config.proto_w136) resp += checked;
-resp += " onchange='this.form.submit()' style='margin-top: 2px;'>";
+resp += " style='margin-top: 2px;'>";
 resp += "<div style='margin-left: 10px;'>";
 resp += "<div style='font-weight: 500; color: var(--primary-text-color); margin-bottom: 4px;'>W136</div>";
 resp += "<div style='font-size: 11px; color: var(--secondary-text-color); line-height: 1.4;'>Weather sensors at 869.820 MHz</div>";
@@ -2996,10 +2895,96 @@ resp += "</div>";
 resp += "</div>"; // Ende Grid
 resp += "</div>"; // Ende 4.800 kbps
 
-resp += "</form>";
 resp += "</div>"; // Ende card-full
+    resp += "<div class='card'>";
+    resp += "<h2>⏱️ Protocol Switching Settings</h2>";
+    resp += "<label>Toggle Interval (seconds):</label>";
+    resp += "<div class='option-description'>Time in seconds before switching to next protocol (5-300 seconds)</div>";
+    resp += "<input type='number' name='toggle_interval' min='5' max='300' value='";
+    resp += String(config.toggle_interval_ms / 1000);
+    resp += "' placeholder='30'>";
+    resp += "<div style='margin-top: 8px;'>";
+    resp += "<span class='info-text' style='font-size: 12px; color: var(--secondary-text-color);'>";
+    resp += "Current: " + String(config.toggle_interval_ms / 1000) + " seconds";
+    resp += "</span>";
+    resp += "</div>";
+    resp += "</div>";
+
+    resp += "<div class='cfg-group'><h2>Device</h2><p class='info-text'>Display and access to this page.</p></div>";
+    resp += "<div class='card'>";
+    resp += "<h2>Display Settings</h2>";
+    resp += "<div class='radio-group'>";
+    resp += "  <div class='radio-item'>";
+    resp += "    <label>";
+    resp += "      <input type='radio' name='display' value='1'" + (config.display_on ? checked : "") + "/>";
+    resp += "      Always On";
+    resp += "    </label>";
+    resp += "  </div>";
+    resp += "  <div class='radio-item'>";
+    resp += "    <label>";
+    resp += "      <input type='radio' name='display' value='0'" + (!config.display_on ? checked : "") + "/>";
+    resp += "      Auto-Off (5 min timeout)";
+    resp += "    </label>";
+    resp += "  </div>";
+    resp += "</div>";
+    resp += "</div>";
+    
+    resp += "<div class='card'>";
+    resp += "<h2>Screensaver Settings</h2>";
+    resp += "<div class='radio-group'>";
+    resp += "  <div class='radio-item'>";
+    resp += "    <label>";
+    resp += "      <input type='radio' name='screensaver_mode' value='1'" + (config.screensaver_mode ? checked : "") + "/>";
+    resp += "      Enable Screensaver";
+    resp += "    </label>";
+    resp += "    <div class='option-description'>Show starfield animation after 5 minutes of inactivity</div>";
+    resp += "  </div>";
+    resp += "  <div class='radio-item'>";
+    resp += "    <label>";
+    resp += "      <input type='radio' name='screensaver_mode' value='0'" + (!config.screensaver_mode ? checked : "") + "/>";
+    resp += "      Disable";
+    resp += "    </label>";
+    resp += "  </div>";
+    resp += "</div>";
+    resp += "</div>";
+
+    resp += "<div class='card'>";
+    resp += "<h2>Web Interface Password</h2>";
+    resp += "<p class='info-text'>Login with user <b>admin</b>. Also needed for the firmware upload. Takes effect at once, after saving also after a restart.</p>";
+    resp += String("<input type='password' name='web_pass' value='' autocomplete='new-password' placeholder='") +
+            (config.web_pass.length() ? "saved, leave empty to keep it" : "no password set") + "'>";
+    if (config.web_pass.length())
+        resp += "<label><input type='checkbox' name='web_pass_clear' value='1'> Remove password</label>";
+    resp += "</div>";
+
+    resp += "<div class='cfg-group'><h2>Expert</h2><p class='info-text'>Only needed for troubleshooting.</p></div>";
+    resp += "<div class='card'>";
+    resp += "<h2>Debug Settings</h2>";
+    resp += "<div class='radio-group'>";
+    resp += "  <div class='radio-item'>";
+    resp += "    <label>";
+    resp += "      <input type='radio' name='debug_mode' value='1'" + (config.debug_mode ? checked : "") + "/>";
+    resp += "      Enable Debug Mode";
+    resp += "    </label>";
+    resp += "    <div class='option-description'>Show RAW frame data in serial console for troubleshooting</div>";
+    resp += "  </div>";
+    resp += "  <div class='radio-item'>";
+    resp += "    <label>";
+    resp += "      <input type='radio' name='debug_mode' value='0'" + (!config.debug_mode ? checked : "") + "/>";
+    resp += "      Disable";
+    resp += "    </label>";
+    resp += "  </div>";
+    resp += "</div>";
+    resp += "</div>";    
+
 
     resp += "</div>";
+    resp += "<div class='save-bar'><span id='save-state' class='info-text'>All settings on this page are saved together.</span>"
+            "<button type='submit' name='save' value='" + String(token) + "'>💾 Save</button>"
+            "<a href='/config.html' class='discard'>Discard changes</a></div>";
+    resp += "</form>";
+    resp += "<script>(function(){var f=document.getElementById('cfg');if(!f)return;var s=document.getElementById('save-state');"
+            "f.addEventListener('input',function(){s.textContent='Unsaved changes';s.className='info-text dirty';});})();</script>";
     resp += "</div>";
     
     add_sysinfo_footer(resp);
