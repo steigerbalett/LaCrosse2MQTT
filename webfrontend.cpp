@@ -524,273 +524,30 @@ void handle_update_progress() {
 
 void add_current_table(String &s, bool rawdata)
 {
-    unsigned long now = millis();
-    
-    // SCHRITT 1: Prüfe welche Datentypen überhaupt vorhanden sind
-    bool hasTempCh2 = false;
-    bool hasHumidity = false;
-    bool hasWindSpeed = false;
-    bool hasWindDir = false;
-    bool hasWindGust = false;
-    bool hasRain = false;
-    bool hasPower = false;
-    bool hasPressure = false;
-    bool hasUV = false;
-    bool hasLight = false;
-    
-    for (int i = 0; i < SENSOR_NUM; i++)
-    {
-        // Filter: Überspringe ungültige, gelöschte oder rate=0 Sensoren
-        if (fcache[i].timestamp == 0 || fcache[i].ID == 0xFF || fcache[i].rate == 0)
-            continue;
-            
-        if (fcache[i].temp_ch2 != 0 && fcache[i].temp_ch2 > -100 && fcache[i].temp_ch2 < 100)
-            hasTempCh2 = true;
-        if (fcache[i].humi > 0 && fcache[i].humi <= 100)
-            hasHumidity = true;
-        if (fcache[i].wind_speed > 0)
-            hasWindSpeed = true;
-        if (fcache[i].wind_direction >= 0 && fcache[i].wind_direction <= 360)
-            hasWindDir = true;
-        if (fcache[i].wind_gust > 0)
-            hasWindGust = true;
-        if (fcache[i].rain_total > 0)
-            hasRain = true;
-        if (fcache[i].power > 0)
-            hasPower = true;
-        if (fcache[i].pressure > 0)
-            hasPressure = true;
-        if (fcache[i].uv > 0 && fcache[i].uv <= 15)
-         hasUV = true;
-        if (fcache[i].light_lux > 0)
-            hasLight = true;
-    }
-    
-    // SCHRITT 2: Baue Tabellenkopf dynamisch
-    s += "<h2>Current sensor data</h2>\n";
-    s += "<table id='sensor-table'>\n";
-    s += "<thead><tr>";
-    s += "<th>ID</th>";
-    s += "<th>(ID Hex)</th>";
-    s += "<th>Ch</th>";
-    s += "<th>Type</th>";
-    s += "<th>Temperature</th>";
-    
-    if (hasTempCh2)
-        s += "<th>Temp 2</th>";
-    if (hasHumidity)
-        s += "<th>Humidity</th>";
-    if (hasWindSpeed)
-        s += "<th>Wind Speed</th>";
-    if (hasWindDir)
-        s += "<th>Wind Dir</th>";
-    if (hasWindGust)
-        s += "<th>Wind Gust</th>";
-    if (hasRain)
-        s += "<th>Rain</th>";
-    if (hasPower)
-        s += "<th>Power</th>";
-    if (hasPressure)
-        s += "<th>Pressure</th>";
-    if (hasUV)
-        s += "<th>UV Index</th>";
-    if (hasLight)
-        s += "<th>Light</th>";
-
-    
-    s += "<th>RSSI</th>";
-    s += "<th>Name</th>";
-    s += "<th>Age (ms)</th>";
-    s += "<th>Battery</th>";
-    s += "<th>New Batt</th>";
-    
-    if (rawdata)
-        s += "<th>Raw Frame Data</th>";
-    
-    s += "</tr></thead>\n";
-    s += "<tbody id='sensor-tbody'>\n";
-
-    int sensorCount = 0;
-    
-    // SCHRITT 3: Baue Tabellenzeilen dynamisch
-    for (int i = 0; i < SENSOR_NUM; i++)
-    {
-        if (fcache[i].timestamp == 0 || fcache[i].ID == 0xFF)
-            continue;
-            
-        sensorCount++;
-
-        String name = id2name[fcache[i].ID];
-        if (name.length() == 0)
-            name = "-";
-
-        int displayID = fcache[i].ID;
-        
-        String sensorType = String(fcache[i].sensorType);
-        if (sensorType.length() == 0)
-            sensorType = "LaCrosse";
-
-        s += "<tr>";
-        
-        // ID
-        s += "<td>" + String(displayID) + "</td>";
-        // ID im Headezimal Format
-        s += "<td>" + formatHexId(displayID) + "</td>";
-        
-        // Channel
-        s += "<td>" + String(fcache[i].channel) + "</td>";
-        
-        // Type
-        s += "<td>" + sensorType + "</td>";
-
-        // Temperatur 1 (immer anzeigen)
-        s += "<td>" + String(fcache[i].temp, 1) + " °C</td>";
-
-        // Temperatur 2 (nur wenn Spalte sichtbar)
-        if (hasTempCh2) {
-            if (fcache[i].temp_ch2 != 0 && fcache[i].temp_ch2 > -100 && fcache[i].temp_ch2 < 100) {
-                s += "<td>" + String(fcache[i].temp_ch2, 1) + " °C</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-        // Luftfeuchtigkeit (nur wenn Spalte sichtbar)
-        if (hasHumidity) {
-            if (fcache[i].humi > 0 && fcache[i].humi <= 100) {
-                s += "<td>" + String(fcache[i].humi) + " %</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-        // Wind Speed (nur wenn Spalte sichtbar)
-        if (hasWindSpeed) {
-            if (fcache[i].wind_speed > 0) {
-                s += "<td>" + String(fcache[i].wind_speed, 1) + " km/h</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-        // Wind Direction (nur wenn Spalte sichtbar)
-        if (hasWindDir) {
-            if (fcache[i].wind_direction >= 0 && fcache[i].wind_direction <= 360) {
-                s += "<td>" + String(fcache[i].wind_direction) + "°</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-        // Wind Gust (nur wenn Spalte sichtbar)
-        if (hasWindGust) {
-            if (fcache[i].wind_gust > 0) {
-                s += "<td>" + String(fcache[i].wind_gust) + " km/h</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-        // Rain (nur wenn Spalte sichtbar)
-        if (hasRain) {
-            if (fcache[i].rain_total > 0) {
-                s += "<td>" + String(fcache[i].rain_total, 1) + " mm</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-        // Power (nur wenn Spalte sichtbar)
-        if (hasPower) {
-            if (fcache[i].power > 0) {
-                s += "<td>" + String(fcache[i].power, 1) + " W</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-        // Pressure (nur wenn Spalte sichtbar)
-        if (hasPressure) {
-            if (fcache[i].pressure > 0) {
-                s += "<td>" + String(fcache[i].pressure, 1) + " hPa</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-        
-        // UV Index (nur wenn Spalte sichtbar)
-        if (hasUV) {
-            if (fcache[i].uv > 0 && fcache[i].uv <= 15) {
-                s += "<td>" + String(fcache[i].uv) + "</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-        // Light (nur wenn Spalte sichtbar)
-        if (hasLight) {
-            if (fcache[i].light_lux > 0) {
-                s += "<td>" + String(fcache[i].light_lux, 0) + " lx</td>";
-            } else {
-                s += "<td>-</td>";
-            }
-        }
-
-
-        // RSSI
-        s += "<td>" + String(fcache[i].rssi) + "</td>";
-
-        // Name
-        s += "<td>" + html_escape(name) + "</td>";
-
-        // Age
-        unsigned long age = now - fcache[i].timestamp;
-        s += "<td>" + String(age) + "</td>";
-
-        // Battery
-        if (fcache[i].batlo) {
-            s += "<td class='batt-weak'>weak</td>";
-        } else {
-            s += "<td class='batt-ok'>ok</td>";
-        }
-
-        // Init
-        if (fcache[i].init) {
-            s += "<td class='init-new'>yes</td>";
-        } else {
-            s += "<td class='init-no'>no</td>";
-        }
-
-        // Raw data (optional)
-        if (rawdata) {
-            s += "<td class='raw-data'>0x";
-            for (int j = 0; j < FRAME_LENGTH; j++) {
-                char tmp[3];
-                snprintf(tmp, 3, "%02X", fcache[i].data[j]);
-                s += String(tmp);
-                if (j < FRAME_LENGTH - 1)
-                    s += " ";
-            }
-            s += "</td>";
-        }
-
-        s += "</tr>\n";
-    }
-    
-    s += "</tbody>\n";
-    s += "</table>\n";
-    
+    // The rows are drawn by the page script (renderSensors) from /sensors.json, the same code
+    // for the first view and every refresh. On a phone each sensor is a card, technical
+    // columns (ID hex, channel, RSSI, raw frame) only after "Show details".
+    (void)rawdata;
+    s += "<div class='table-head'><h2>Current sensor data</h2>"
+         "<button type='button' id='tech-btn' class='details-btn' onclick='toggleTech()'>Show details</button></div>\n";
+    s += "<div class='table-wrap'><table id='sensor-table'>\n";
+    s += "<thead><tr><th>Name</th></tr></thead>\n";
+    s += "<tbody id='sensor-tbody'><tr><td>Loading ...</td></tr></tbody>\n";
+    s += "</table></div>\n";
     s += "<div class='refresh-control'>";
-    // Info-Zeile
-    s += "<p id='sensor-count'><em>Total sensors: " + String(sensorCount) + "</em></p>\n";
-    //resp += "<div class='card'>";
+    s += "<p id='sensor-count'><em>Waiting for data ...</em></p>\n";
     s += "<div>";
-    //resp += "<strong>Automatic Data Refresh</strong><br>";
-    s += "<span style='font-size:12px;color:var(--secondary-text-color)'>System status updates every 5 seconds</span><br>";
+    s += "<span style='font-size:12px;color:var(--secondary-text-color)'>Updates every 5 seconds</span><br>";
     s += "<span class='refresh-status' id='refresh-status' style='font-size:12px;'>⏳ Starting...</span>";
     s += "</div>";
-    s += "<button id='auto-refresh-btn' onclick='toggleAutoRefresh()' style='background-color:var(--warning-color);min-width:120px;'>⏸️ Pause Auto-Refresh</button>";
+    s += "<button id='auto-refresh-btn' onclick='toggleAutoRefresh()' style='background-color:var(--warning-color);min-width:120px;'>⏸️ Pause</button>";
     s += "</div>";
+}
+
+// Sensor types without a temperature (the cache holds 0 there)
+static bool type_has_temp(const char *type)
+{
+    return strcmp(type, "EMT7110") != 0 && strcmp(type, "W136") != 0;
 }
 
 // JSON-Endpoint für Sensordaten
@@ -811,6 +568,7 @@ void handle_sensors_json() {
         sensor["ch"] = fcache[i].channel;
         sensor["type"] = String(fcache[i].sensorType);
         sensor["temp"] = serialized(String(fcache[i].temp, 1));
+        sensor["has_temp"] = type_has_temp(fcache[i].sensorType);
         
         if (fcache[i].temp_ch2 != 0 && fcache[i].temp_ch2 > -100 && fcache[i].temp_ch2 < 100) {
             sensor["temp2"] = serialized(String(fcache[i].temp_ch2, 1));
@@ -841,6 +599,8 @@ void handle_sensors_json() {
         
         if (fcache[i].rain_total > 0) {
             sensor["rain"] = serialized(String(fcache[i].rain_total, 1));
+        } else if (fcache[i].rain > 0) {                    // W136 fills only rain
+            sensor["rain"] = serialized(String(fcache[i].rain, 1));
         } else {
             sensor["rain"] = nullptr;
         }
@@ -920,38 +680,38 @@ s += "<script>"
 "if(!autoRefreshEnabled||document.hidden)return;"
 "fetch('/sensors.json').then(r=>r.json()).then(data=>{"
 
-// Spalten-Erkennung
-"let hasTempCh2=false,hasHumidity=false,hasWindSpeed=false,hasWindDir=false,hasWindGust=false,hasRain=false,hasPower=false,hasPressure=false;"
-"data.sensors.forEach(s=>{if(s.temp2!==null)hasTempCh2=true;if(s.humi>0&&s.humi<=100)hasHumidity=true;"
-"if(s.wind_speed!==null)hasWindSpeed=true;if(s.wind_dir!==null && s.wind_dir>=0 && s.wind_dir<=360)hasWindDir=true;if(s.wind_gust!==null)hasWindGust=true;"
-"if(s.rain!==null)hasRain=true;if(s.power!==null)hasPower=true;if(s.pressure!==null)hasPressure=true;});"
-
-// Tabellen-Header
-"const t=document.getElementById('sensor-table');if(t){const h=t.querySelector('thead tr');if(h){"
-"let hh='<th>ID</th><th>ID HEX</th><th>Ch</th><th>Type</th><th>Temperature</th>';"
-"if(hasTempCh2)hh+='<th>Temp 2</th>';if(hasHumidity)hh+='<th>Humidity</th>';"
-"if(hasWindSpeed)hh+='<th>Wind Speed</th>';if(hasWindDir)hh+='<th>Wind Dir</th>';"
-"if(hasWindGust)hh+='<th>Wind Gust</th>';if(hasRain)hh+='<th>Rain</th>';"
-"if(hasPower)hh+='<th>Power</th>';if(hasPressure)hh+='<th>Pressure</th>';"
-"hh+='<th>RSSI</th><th>Name</th><th>Age (ms)</th><th>Battery</th><th>New Batt</th><th>Raw Frame Data</th>';"
-"h.innerHTML=hh;}}"
-
-// Tabellen-Body
+// Sensor table, one renderer for the first view and the refresh
 "const esc=v=>String(v).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'})[c]);"
-"const b=document.getElementById('sensor-tbody');if(b){b.innerHTML='';data.sensors.forEach(s=>{"
-"const r=b.insertRow();let rh='<td>'+esc(s.id)+'</td><td>'+esc(s.id_hex)+'</td><td>'+esc(s.ch)+'</td><td>'+esc(s.type)+'</td><td>'+esc(s.temp)+' °C</td>';"
-"if(hasTempCh2)rh+='<td>'+(s.temp2!==null?s.temp2+' °C':'-')+'</td>';"
-"if(hasHumidity)rh+='<td>'+(s.humi>0&&s.humi<=100?s.humi+' %':'-')+'</td>';"
-"if(hasWindSpeed)rh+='<td>'+(s.wind_speed!==null?s.wind_speed+' km/h':'-')+'</td>';"
-"if(hasWindDir)rh+='<td>'+(s.wind_dir!==null && s.wind_dir>=0?s.wind_dir+'°':'-')+'</td>';"
-"if(hasWindGust)rh+='<td>'+(s.wind_gust!==null?s.wind_gust+' km/h':'-')+'</td>';"
-"if(hasRain)rh+='<td>'+(s.rain!==null?s.rain+' mm':'-')+'</td>';"
-"if(hasPower)rh+='<td>'+(s.power!==null?s.power+' W':'-')+'</td>';"
-"if(hasPressure)rh+='<td>'+(s.pressure!==null?s.pressure+' hPa':'-')+'</td>';"
-"rh+='<td>'+esc(s.rssi)+'</td><td>'+esc(s.name||'-')+'</td><td>'+esc(s.age)+'</td>'+"
-"'<td class=\"'+(s.batlo?'batt-weak':'batt-ok')+'\">'+(s.batlo?'weak':'ok')+'</td>'+"
-"'<td class=\"'+(s.init?'init-new':'init-no')+'\">'+(s.init?'yes':'no')+'</td>'+"
-"'<td class=\"raw-data\">0x'+esc(s.raw)+'</td>';r.innerHTML=rh;});}"
+"const ago=ms=>{const t=Math.round(ms/1000);if(t<60)return t+' s ago';const m=Math.round(t/60);if(m<60)return m+' min ago';return Math.round(m/60)+' h ago';};"
+"const has=v=>v!==null&&v!==undefined;"
+"const num=(k,u)=>x=>has(x[k])?esc(x[k])+u:null;"
+"const cols=["
+"{l:'Name',a:1,g:x=>x.name?'<b>'+esc(x.name)+'</b>':'<b>Sensor '+esc(x.id)+'</b> <small class=\"muted\">(no name)</small>'},"
+"{l:'Type',a:1,g:x=>esc(x.type||'LaCrosse')},"
+"{l:'Temperature',g:x=>x.has_temp===false?null:esc(x.temp)+' °C'},"
+"{l:'Temp 2',g:num('temp2',' °C')},"
+"{l:'Humidity',g:x=>x.humi>0&&x.humi<=100?esc(x.humi)+' %':null},"
+"{l:'Wind',g:num('wind_speed',' km/h')},"
+"{l:'Wind dir',g:x=>has(x.wind_dir)&&x.wind_dir>=0&&x.wind_dir<=360?esc(x.wind_dir)+'°':null},"
+"{l:'Gust',g:num('wind_gust',' km/h')},"
+"{l:'Rain',g:num('rain',' mm')},"
+"{l:'Power',g:num('power',' W')},"
+"{l:'Pressure',g:num('pressure',' hPa')},"
+"{l:'UV index',g:num('uv','')},"
+"{l:'Light',g:num('light_lux',' lx')},"
+"{l:'Battery',a:1,g:x=>(x.batlo?'<span class=\"batt-weak\">weak</span>':'<span class=\"batt-ok\">ok</span>')+(x.init?' <span class=\"init-new\" title=\"new battery, ID may change\">new</span>':'')},"
+"{l:'Last seen',a:1,g:x=>'<span class=\"'+(x.age>300000?'stale':'')+'\">'+ago(x.age)+'</span>'},"
+"{l:'ID',a:1,g:x=>esc(x.id)},"
+"{l:'ID hex',a:1,t:1,g:x=>esc(x.id_hex)},"
+"{l:'Ch',a:1,t:1,g:x=>esc(x.ch)},"
+"{l:'RSSI',a:1,t:1,g:x=>esc(x.rssi)+' dBm'},"
+"{l:'Raw frame',a:1,t:1,g:x=>'<span class=\"raw-data\">0x'+esc(x.raw)+'</span>'}];"
+"const list=data.sensors.slice().sort((p,q)=>(p.name?0:1)-(q.name?0:1)||String(p.name).localeCompare(String(q.name))||p.id-q.id);"
+"const shown=cols.filter(c=>c.a||list.some(x=>c.g(x)!==null));"
+"const t=document.getElementById('sensor-table');"
+"if(t){t.tHead.rows[0].innerHTML=shown.map(c=>'<th'+(c.t?' class=\"tech\"':'')+'>'+c.l+'</th>').join('');"
+"const b=document.getElementById('sensor-tbody');"
+"b.innerHTML=list.length?list.map(x=>'<tr>'+shown.map(c=>{const v=c.g(x);return '<td data-label=\"'+c.l+'\" class=\"'+(c.t?'tech ':'')+(v===null?'empty':'')+'\">'+(v===null?'–':'<span>'+v+'</span>')+'</td>';}).join('')+'</tr>').join(''):'<tr><td>No sensors received yet.</td></tr>';}"
 
 // System Status
 "const ss=document.getElementById('system-status');if(ss){"
@@ -1074,14 +834,14 @@ s += "<script>"
 "const btn=document.getElementById('auto-refresh-btn');"
 "const st=document.getElementById('refresh-status');"
 "if(autoRefreshEnabled){"
-"btn.textContent='⏸️ Pause Auto-Refresh';"
+"btn.textContent='⏸️ Pause';"
 "btn.style.backgroundColor='var(--warning-color)';"
 "st.textContent='⏳ Starting...';"
 "st.style.color='var(--info-color)';"
 "startAutoRefresh();"
 "updateSensorData();"
 "}else{"
-"btn.textContent='▶️ Resume Auto-Refresh';"
+"btn.textContent='▶️ Resume';"
 "btn.style.backgroundColor='var(--success-color)';"
 "st.textContent='⏸️ Paused';"
 "st.style.color='var(--warning-color)';"
@@ -1093,9 +853,14 @@ s += "<script>"
 "refreshTimer=setInterval(updateSensorData,refreshInterval);"
 "}"
 
+"function toggleTech(){"
+"const on=document.body.classList.toggle('show-tech');"
+"try{localStorage.setItem('l2m_tech',on?'1':'0');}catch(e){}"
+"const b=document.getElementById('tech-btn');if(b)b.textContent=on?'Hide details':'Show details';}"
 "window.addEventListener('DOMContentLoaded',()=>{"
+"try{if(localStorage.getItem('l2m_tech')==='1')toggleTech();}catch(e){}"
 "startAutoRefresh();"
-"setTimeout(updateSensorData,1000);"
+"updateSensorData();"
 "});"
 // no requests while the tab is in the background, fresh values when it is shown again
 "document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateSensorData();});"
@@ -1743,11 +1508,42 @@ s += "<script>"
             ".header-container { flex-direction: column; align-items: flex-start; gap: 8px; } "
         "}";
 
-    s += ".refresh-control { "		  
-        "background-color: var(--card-background-color); "															  
+    // L13: content at most 1400 px wide (4K), L1: sensor table as cards on a phone
+    s += "body { max-width: 1400px; margin: 0 auto; } "
+        ".table-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; } "
+        ".details-btn { background: transparent; color: var(--primary-color); border: 1px solid var(--divider-color); padding: 6px 12px; } "
+        ".table-wrap { overflow-x: auto; } "
+        "#sensor-table th, #sensor-table td { white-space: nowrap; } "
+        "#sensor-table td.empty { color: var(--disabled-text-color); } "
+        "#sensor-table .tech { display: none; } "
+        "body.show-tech #sensor-table .tech { display: table-cell; } "
+        ".muted { color: var(--secondary-text-color); font-weight: normal; } "
+        ".stale { color: var(--error-color); } "
+        "input#dataDivFilter, input#logDivFilter { background-color: var(--secondary-background-color); color: var(--primary-text-color); "
+            "border: 1px solid var(--divider-color); border-radius: 4px; } "
+        "@media (max-width: 900px) { "
+            "#sensor-table { box-shadow: none; background: transparent; font-size: 15px; } "
+            "#sensor-table thead { display: none; } "
+            "#sensor-table, #sensor-table tbody, #sensor-table tr { display: block; width: 100%; } "
+            "#sensor-table tr { border: 1px solid var(--divider-color); border-radius: 8px; margin: 0 0 10px; padding: 8px 12px; "
+                "background-color: var(--secondary-background-color); } "
+            "#sensor-table td { display: flex; justify-content: space-between; gap: 12px; border: none; padding: 4px 0; "
+                "font-size: 15px; white-space: normal; } "
+            "#sensor-table td::before { content: attr(data-label); color: var(--secondary-text-color); } "
+            "#sensor-table td:first-child { font-size: 17px; } "
+            "#sensor-table td:first-child::before { content: none; } "
+            "#sensor-table td.empty { display: none; } "
+            "body.show-tech #sensor-table td.tech { display: flex; } "
+            ".raw-data { word-break: break-all; text-align: right; } "
+        "} ";
+
+    s += ".refresh-control { "
+        "background-color: var(--card-background-color); "
         "border-radius: 8px; "
-        "padding: 12px; " 
+        "padding: 12px; "
         "margin: 12px 0; "
+        "flex-wrap: wrap; "
+        "gap: 8px; "
         "display: flex; "
         "align-items: center; "
         "justify-content: space-between; "
@@ -2528,6 +2324,11 @@ void handle_config() {
         just_saved = true;
         Serial.println("SAVE!");
     }
+    if (server.method() == HTTP_POST) {       // post/redirect/get: reload and back do not send the form again
+        server.sendHeader("Location", "/config.html", true);
+        server.send(303, "text/plain", "");
+        return;
+    }
     if (!just_saved) {
         token = millis();
     }
@@ -2709,11 +2510,11 @@ if (any_active && interval_sec > 0) {
         resp += "<div class='card' style='background-color: rgba(255, 152, 0, 0.1); border: 1px solid var(--warning-color);'>";
         resp += "<h3>⚠️ Unsaved Changes</h3>";
         resp += "<p>You have unsaved configuration changes. Please save or reload to discard.</p>";
-        resp += "<form action='/config.html' style='display: inline; margin-right: 8px;'>";
+        resp += "<form method='post' action='/config.html' style='display: inline; margin-right: 8px;'>";
         resp += "<input type='hidden' name='save' value='" + String(token) + "'>";
         resp += "<button type='submit' style='background-color: var(--success-color);'>💾 Save Configuration</button>";
         resp += "</form>";
-        resp += "<form action='/config.html' style='display: inline;'>";
+        resp += "<form method='post' action='/config.html' style='display: inline;'>";
         resp += "<input type='hidden' name='cancel' value='" + String(token) + "'>";
         resp += "<button type='submit' style='background-color: var(--error-color);'>🔄 Discard Changes</button>";
         resp += "</form>";
@@ -2725,7 +2526,7 @@ if (any_active && interval_sec > 0) {
         resp += "<h3>❌ Filesystem Error</h3>";
         resp += "<p><strong>LittleFS seems damaged. Saving will not work.</strong></p>";
         resp += "<p>This will erase all saved configuration. Continue?</p>";
-        resp += "<form action='/config.html'>";
+        resp += "<form method='post' action='/config.html'>";
         resp += "<input type='hidden' name='format' value='" + String(token) + "'>";
         resp += "<button type='submit' style='background-color: var(--error-color);'>⚠️ Format Filesystem</button>";
         resp += "</form>";
@@ -2738,7 +2539,7 @@ if (any_active && interval_sec > 0) {
     
     resp += "<div class='card'>";
     resp += "<h2>Sensor Configuration</h2>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<label>ID (0-255):</label>";
     resp += "<input type='number' name='id' min='0' max='255' placeholder='Enter sensor ID'>";
     resp += "<label>Name:</label>";
@@ -2750,9 +2551,9 @@ if (any_active && interval_sec > 0) {
     resp += "<div class='card'>";
     resp += "<h2>Web Interface Password</h2>";
     resp += "<p class='info-text'>Login with user <b>admin</b>. Also needed for the firmware upload. Takes effect at once, after saving also after a restart.</p>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += String("<input type='password' name='web_pass' value='' autocomplete='new-password' placeholder='") +
-            (config.web_pass.length() ? "(set, empty = unchanged)" : "No password set") + "'>";
+            (config.web_pass.length() ? "saved, leave empty to keep it" : "no password set") + "'>";
     if (config.web_pass.length())
         resp += "<label><input type='checkbox' name='web_pass_clear' value='1'> Remove password</label>";
     resp += "<button type='submit'>Update Password</button>";
@@ -2761,7 +2562,7 @@ if (any_active && interval_sec > 0) {
 
     resp += "<div class='card'>";
     resp += "<h2>MQTT Server Configuration</h2>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<label>FQDN / IP Address:</label>";
     resp += "<input type='text' name='mqtt_server' value='" + html_escape(config.mqtt_server) + "' placeholder='mqtt.example.com'>";
     resp += "<label>Port:</label>";
@@ -2770,7 +2571,7 @@ if (any_active && interval_sec > 0) {
     resp += "<input type='text' name='mqtt_user' value='" + html_escape(config.mqtt_user) + "' placeholder='Leave empty to disable authentication'>";
     resp += "<label>Password:</label>";
     resp += String("<input type='password' name='mqtt_pass' value='' autocomplete='new-password' placeholder='") +
-            (config.mqtt_pass.length() ? "(saved, empty = unchanged)" : "Enter password") + "'>";
+            (config.mqtt_pass.length() ? "saved, leave empty to keep it" : "no password set") + "'>";
     if (config.mqtt_pass.length())
         resp += "<label><input type='checkbox' name='mqtt_pass_clear' value='1'> Remove password</label>";
     resp += "<button type='submit'>Update MQTT Settings</button>";
@@ -2779,7 +2580,7 @@ if (any_active && interval_sec > 0) {
     
     resp += "<div class='card'>";
     resp += "<h2>Display Settings</h2>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<div class='radio-group'>";
     resp += "  <div class='radio-item'>";
     resp += "    <label>";
@@ -2800,7 +2601,7 @@ if (any_active && interval_sec > 0) {
     
     resp += "<div class='card'>";
     resp += "<h2>Home Assistant</h2>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<div class='radio-group'>";
     resp += "  <div class='radio-item'>";
     resp += "    <label>";
@@ -2822,7 +2623,7 @@ if (any_active && interval_sec > 0) {
     
     resp += "<div class='card'>";
     resp += "<h2>Screensaver Settings</h2>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<div class='radio-group'>";
     resp += "  <div class='radio-item'>";
     resp += "    <label>";
@@ -2844,7 +2645,7 @@ if (any_active && interval_sec > 0) {
 
     resp += "<div class=\"card\">";
     resp += "<h2>MQTT Topic Settings</h2>";
-    resp += "<form action=\"config.html\">";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<div class=\"radio-group\">";
     resp += "<div class=\"radio-item\">";
     resp += "<label>";
@@ -2871,7 +2672,7 @@ if (any_active && interval_sec > 0) {
 
     resp += "<div class='card'>";
     resp += "<h2>Debug Settings</h2>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<div class='radio-group'>";
     resp += "  <div class='radio-item'>";
     resp += "    <label>";
@@ -2893,7 +2694,7 @@ if (any_active && interval_sec > 0) {
 
     resp += "<div class='card'>";
     resp += "<h2>FHEM Mode</h2>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<div class='radio-group'>";
     resp += "  <div class='radio-item'>";
     resp += "    <label>";
@@ -2911,15 +2712,14 @@ if (any_active && interval_sec > 0) {
     resp += "</div>";
     resp += "<button type='submit'>Update FHEM Mode</button>";
     resp += "</form>";
-    resp += "</div>";
 
-        if (config.fhem_mode) {
-    resp += "<div class='card'>";
-    resp += "<h2>📡 FHEM / Telnet</h2>";
+    // L9: one card for FHEM; the TCP server details follow the switch in the same card
+    if (config.fhem_mode) {
+    resp += "<h3 style='margin-top:16px;'>📡 FHEM / Telnet (port 81)</h3>";
     resp += "<p>Status: " + FHEMConnector::getClientStatusHTML() + "</p>";
-    resp += "<p>Aktive: <strong>" + String(FHEMConnector::getActiveClientCount()) + " / 4</strong></p>";
+    resp += "<p>Connected clients: <strong>" + String(FHEMConnector::getActiveClientCount()) + " / 4</strong></p>";
     resp += "<p>Format: <strong>" + FHEMConnector::getCurrentFormatName() + "</strong></p>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<div class='radio-group'>";
     resp += "<div class='radio-item'>";
     resp += "<label>";
@@ -2945,17 +2745,13 @@ if (any_active && interval_sec > 0) {
     resp += "</form>";
     resp += "</div>";
     } else {
-        // FHEM-Modus deaktiviert – kompakte Info
-        resp += "<div class='card'>";
-        resp += "<h2>📡 FHEM / Telnet</h2>";
-        resp += "<p><span class='status-badge status-warning'>⚠️ FHEM-Modus deaktiviert</span></p>";
-        resp += "<p class='info-text'>Aktiviere FHEM-Modus weiter unten um den TCP-Server zu starten.</p>";
+        resp += "<p class='info-text'>With FHEM mode enabled, FHEM connects to port 81 of this gateway.</p>";
         resp += "</div>";
     }
 
     resp += "<div class='card'>";
     resp += "<h2>⏱️ Protocol Switching Settings</h2>";
-    resp += "<form action='/config.html'>";
+    resp += "<form method='post' action='/config.html'>";
     resp += "<label>Toggle Interval (seconds):</label>";
     resp += "<div class='option-description'>Time in seconds before switching to next protocol (5-300 seconds)</div>";
     resp += "<input type='number' name='toggle_interval' min='5' max='300' value='";
@@ -2983,7 +2779,7 @@ resp += "<strong>✓ Live Configuration:</strong> Protocol changes take effect i
 resp += "</p>";
 resp += "</div>";
 
-resp += "<form action='/config.html'>";
+resp += "<form method='post' action='/config.html'>";
 
 // ========== 17.241 kbps Grid ==========
 resp += "<div style='margin: 20px 0; padding: 16px; background-color: rgba(3, 169, 244, 0.05); border-radius: 8px; border-left: 4px solid var(--primary-color);'>";
@@ -3497,7 +3293,7 @@ void handle_log() {
     page += "<h3>📡 Received Data</h3>";
     page += "<input type='checkbox' id='scrollDataDiv' value='true' checked> Auto-scroll";
     page += "&nbsp;<button type='button' onclick=\"clearList('data')\">Clear</button>";
-    page += "&nbsp;Filter: <input id='dataDivFilter' style='width:150px;padding:4px 6px'>";
+    page += "&nbsp;Filter: <input type='search' id='dataDivFilter' style='width:150px;padding:4px 6px'>";
     page += "<span id='dataRowCount' class='info'></span>";
     page += "<div id='dataDiv' class='logbox'></div>";
     page += "</div>";
@@ -3507,7 +3303,7 @@ void handle_log() {
     page += "<h3>🔍 Debug Log</h3>";
     page += "<input type='checkbox' id='scrollLogDiv' value='true' checked> Auto-scroll";
     page += "&nbsp;<button type='button' onclick=\"clearList('log')\">Clear</button>";
-    page += "&nbsp;Filter: <input id='logDivFilter' style='width:150px;padding:4px 6px'>";
+    page += "&nbsp;Filter: <input type='search' id='logDivFilter' style='width:150px;padding:4px 6px'>";
     page += "<span id='logRowCount' class='info'></span>";
     page += "<div id='logDiv' class='logbox'></div>";
     page += "</div>";
