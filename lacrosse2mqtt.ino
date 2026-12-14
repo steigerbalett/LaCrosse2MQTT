@@ -158,6 +158,40 @@ String mqtt_id;
 const String pretty_base = "lacrosse/climate/";
 const String pub_base = "lacrosse/id/";
 const String hass_base = "homeassistant/sensor/";
+
+// Home Assistant only accepts [a-zA-Z0-9_-] in the node_id and object_id of a
+// discovery topic. Sensor names may hold spaces or umlauts ("Temp Hum Eingang N"),
+// so they are turned into a safe id for discovery topics, device ids and unique ids.
+// The friendly name and the state topics keep the name as entered.
+String hass_safe_id(const String &name)
+{
+    String out;
+    out.reserve(name.length() + 4);
+    for (unsigned int i = 0; i < name.length(); i++) {
+        unsigned char c = name[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_' || c == '-') {
+            out += (char)c;
+        } else if (c == 0xC3 && i + 1 < name.length()) {
+            unsigned char d = name[++i];
+            switch (d) {
+                case 0xA4: out += "ae"; break;  // ä
+                case 0xB6: out += "oe"; break;  // ö
+                case 0xBC: out += "ue"; break;  // ü
+                case 0x84: out += "Ae"; break;  // Ä
+                case 0x96: out += "Oe"; break;  // Ö
+                case 0x9C: out += "Ue"; break;  // Ü
+                case 0x9F: out += "ss"; break;  // ß
+                default:   out += '_';  break;
+            }
+        } else if (c >= 0x80 && c < 0xC0) {
+            // rest of a multi-byte character: its lead byte already wrote "_"
+        } else {
+            out += '_';
+        }
+    }
+    return out;
+}
 bool mqtt_server_set = false;
 
 void setup_mqtt_with_will()
@@ -373,7 +407,7 @@ void pub_hass_weather_config(int what, byte ID)
     
     if (config.mqtt_use_names && id2name[ID].length() > 0) {
         String sensorIdentifier = id2name[ID];
-        deviceId = mqtt_id + "_" + sensorIdentifier;
+        deviceId = mqtt_id + "_" + hass_safe_id(sensorIdentifier);
         uniqueId = deviceId + "_" + value[what];
         configTopic = hass_base + deviceId + "/" + value[what] + "/config";
         stateTopic = pretty_base + sensorIdentifier + "/" + value[what];
@@ -447,7 +481,7 @@ void pub_hass_config(int what, byte ID, byte channel)
     
     if (config.mqtt_use_names && id2name[ID].length() > 0) {
         String sensorIdentifier = id2name[ID];
-        deviceId = mqtt_id + "_" + sensorIdentifier;
+        deviceId = mqtt_id + "_" + hass_safe_id(sensorIdentifier);
         
         if (channel == 2 && what == 2) {
             uniqueId = deviceId + "_temp_ch2";
@@ -525,7 +559,7 @@ void pub_hass_battery_config(byte ID)
     
     if (config.mqtt_use_names && id2name[ID].length() > 0) {
         String sensorIdentifier = id2name[ID];
-        deviceId = mqtt_id + "_" + sensorIdentifier;
+        deviceId = mqtt_id + "_" + hass_safe_id(sensorIdentifier);
         uniqueId = deviceId + "_battery";
         configTopic = hass_base + deviceId + "/battery/config";
         stateTopic = pretty_base + sensorIdentifier + "/battery";
@@ -581,7 +615,7 @@ void pub_hass_uv_light_config(int what, byte ID)
     
     if (config.mqtt_use_names && id2name[ID].length() > 0) {
         String sensorIdentifier = id2name[ID];
-        deviceId = mqtt_id + "_" + sensorIdentifier;
+        deviceId = mqtt_id + "_" + hass_safe_id(sensorIdentifier);
         uniqueId = deviceId + "_" + value[what];
         configTopic = hass_base + deviceId + "/" + value[what] + "/config";
         stateTopic = pretty_base + sensorIdentifier + "/" + value[what];
@@ -649,7 +683,7 @@ void pub_hass_pressure_config(byte ID)
     
     if (config.mqtt_use_names && id2name[ID].length() > 0) {
         String sensorIdentifier = id2name[ID];
-        deviceId = mqtt_id + "_" + sensorIdentifier;
+        deviceId = mqtt_id + "_" + hass_safe_id(sensorIdentifier);
         uniqueId = deviceId + "_pressure";
         configTopic = hass_base + deviceId + "/pressure/config";
         stateTopic = pretty_base + sensorIdentifier + "/pressure";
