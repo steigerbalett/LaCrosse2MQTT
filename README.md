@@ -52,7 +52,8 @@ The `.bin` is only the application, do not flash it via USB.
 
 ## Making a release
 Push a tag `vYYYY.MM.DD` (beta: `vYYYY.MM.DD-b1`). The workflow builds the firmware with the tag as version
-and creates a draft release; publish it on the release page. Betas become pre-releases and are not offered by "Check for Updates".
+and creates a draft release; publish it on the release page. Betas become pre-releases: "Check for Updates" offers only
+full releases, the release list on the firmware page shows them with "Show beta versions" (install via OTA or download).
 The ESP32 core and the libraries have fixed versions (`ESP32_CORE` and `LIBRARIES` in `.github/workflows/release.yml`).
 The weekly workflow "Check build versions" opens an issue when newer versions are available.
 

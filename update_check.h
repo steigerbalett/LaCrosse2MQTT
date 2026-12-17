@@ -17,7 +17,10 @@
 // GitHub Repository Info
 #define GITHUB_REPO_OWNER "steigerbalett"
 #define GITHUB_REPO_NAME "lacrosse2mqtt"
-#define GITHUB_API_URL "https://api.github.com/repos/" GITHUB_REPO_OWNER "/" GITHUB_REPO_NAME "/releases/latest"
+#define GITHUB_RELEASES_URL "https://api.github.com/repos/" GITHUB_REPO_OWNER "/" GITHUB_REPO_NAME "/releases"
+#define GITHUB_API_URL GITHUB_RELEASES_URL "/latest"
+// Release files are only loaded from here; the device never takes a URL from the browser
+#define GITHUB_DOWNLOAD_PREFIX "https://github.com/" GITHUB_REPO_OWNER "/" GITHUB_REPO_NAME "/releases/download/"
 
 // Root certificates for github.com, api.github.com and the download host of the release files
 // (release-assets.githubusercontent.com / objects.githubusercontent.com). Several roots, so a change
@@ -224,6 +227,9 @@ struct UpdateInfo {
     String sha256;          // "sha256:<hex>" from the GitHub API (asset digest), empty if not given
     bool certBundleFailed;
     bool requiresUserConfirmation;
+    bool prerelease;        // the checked release is a beta
+    bool selected;          // a release chosen by tag (beta or older version), not "latest"
+    int versionComparison;  // installed version compared with the checked one: -1 older, 0 same, 1 newer
 };
 
 UpdateInfo updateInfo;
@@ -424,8 +430,34 @@ int compareVersions(String v1, String v2) {
     return 0;
 }
 
+// A release tag as the web page may send it: v<digits/letters . - _>, at most 40 characters.
+// Only the tag is accepted, never a URL; the API and download URLs are built here.
+bool isValidReleaseTag(const String &tag) {
+    if (tag.length() < 2 || tag.length() > 40 || tag[0] != 'v')
+        return false;
+    for (unsigned int i = 1; i < tag.length(); i++) {
+        char c = tag[i];
+        if (!isAlphaNumeric(c) && c != '.' && c != '-' && c != '_')
+            return false;
+    }
+    return true;
+}
+
+// The download URL GitHub states must point to a release file of this repository and tag
+// (GitHub writes the repository name in its own case, so compared without case).
+bool isOwnReleaseDownload(const String &url, const String &tag) {
+    String expected = String(GITHUB_DOWNLOAD_PREFIX) + tag + "/";
+    String u = url;
+    String e = expected;
+    u.toLowerCase();
+    e.toLowerCase();
+    return u.startsWith(e) && url.indexOf("..") < 0 && url.indexOf('?') < 0;
+}
+
 // Funktion: Prüfe auf neue Version
-bool checkForUpdate() {
+// tag empty: the newest full release (releases/latest, no betas).
+// tag given: exactly this release (also a beta or an older version), chosen on the update page.
+bool checkForUpdate(const String &tag = "") {
     Serial.println("\n========== UPDATE CHECK START ==========");
     
     // WiFi Check
@@ -473,6 +505,19 @@ bool checkForUpdate() {
     updateInfo.errorMessage = "";
     updateInfo.certBundleFailed = false;
     updateInfo.requiresUserConfirmation = false;
+    updateInfo.available = false;
+    updateInfo.prerelease = false;
+    updateInfo.selected = tag.length() > 0;
+    updateInfo.versionComparison = 0;
+    updateInfo.downloadUrl = "";
+    updateInfo.sha256 = "";
+
+    if (updateInfo.selected && !isValidReleaseTag(tag)) {
+        updateInfo.errorMessage = "Invalid release tag";
+        updateCheckInProgress = false;
+        return false;
+    }
+    String apiUrl = updateInfo.selected ? String(GITHUB_RELEASES_URL) + "/tags/" + tag : String(GITHUB_API_URL);
     
     // Stack-Variable statt Heap-Allokation
     WiFiClientSecure client;
@@ -486,9 +531,9 @@ bool checkForUpdate() {
     http.setReuse(false);
     
     Serial.println("\nConnecting to GitHub API...");
-    Serial.println("URL: " + String(GITHUB_API_URL));
+    Serial.println("URL: " + apiUrl);
     
-    if (!http.begin(client, GITHUB_API_URL)) {
+    if (!http.begin(client, apiUrl)) {
         Serial.println("ERROR: http.begin() failed");
         updateInfo.errorMessage = "Failed to initialize HTTP client";
         updateCheckInProgress = false;
@@ -523,13 +568,27 @@ bool checkForUpdate() {
         Serial.println("Response received (" + String(payload.length()) + " bytes)");
         Serial.println("Parsing JSON...");
         
+        // only the fields used here: the release notes and the asset list (uploader, URLs of
+        // every file ...) would otherwise take several KB of heap
+        JsonDocument filter;
+        filter["tag_name"] = true;
+        filter["body"] = true;
+        filter["published_at"] = true;
+        filter["prerelease"] = true;
+        filter["assets"][0]["name"] = true;
+        filter["assets"][0]["browser_download_url"] = true;
+        filter["assets"][0]["size"] = true;
+        filter["assets"][0]["digest"] = true;
+
         JsonDocument doc;
-        DeserializationError error = deserializeJson(doc, payload);
+        DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
+        payload = String();
         
         if (!error) {
             updateInfo.latestVersion = doc["tag_name"].as<String>();
             updateInfo.releaseNotes = doc["body"].as<String>();
             updateInfo.publishedAt = doc["published_at"].as<String>();
+            updateInfo.prerelease = doc["prerelease"] | false;
             updateInfo.currentVersion = String(LACROSSE2MQTT_VERSION);
             
             Serial.println("JSON parsed successfully");
@@ -537,13 +596,16 @@ bool checkForUpdate() {
             Serial.println("Latest version:  " + updateInfo.latestVersion);
             
             // Suche nach .bin Asset
-            updateInfo.downloadUrl = "";
-            updateInfo.sha256 = "";
             JsonArray assets = doc["assets"];
             for (JsonObject asset : assets) {
                 String name = asset["name"].as<String>();
+                String url = asset["browser_download_url"].as<String>();
                 if (name.endsWith(".bin")) {
-                    updateInfo.downloadUrl = asset["browser_download_url"].as<String>();
+                    if (!isOwnReleaseDownload(url, updateInfo.latestVersion)) {
+                        Serial.println("Ignoring firmware file outside this repository: " + url);
+                        continue;
+                    }
+                    updateInfo.downloadUrl = url;
                     updateInfo.fileSize = asset["size"].as<int>();
                     updateInfo.sha256 = asset["digest"] | "";
                     Serial.println("Firmware file: " + name);
@@ -555,14 +617,23 @@ bool checkForUpdate() {
             
             // Vergleiche Versionen
             int versionComparison = compareVersions(updateInfo.currentVersion, updateInfo.latestVersion);
+            updateInfo.versionComparison = versionComparison;
             
-            if (versionComparison == 0) {
+            if (updateInfo.selected && updateInfo.latestVersion != tag) {
+                updateInfo.available = false;
+                updateInfo.errorMessage = "GitHub answered with another release";
+            } else if (versionComparison == 0) {
                 // Versionen sind gleich
                 updateInfo.available = false;
                 updateInfo.errorMessage = "No update available";
                 Serial.println("\nSoftware is up to date");
             } else if (!updateInfo.downloadUrl.isEmpty()) {
-                if (versionComparison > 0) {
+                if (updateInfo.selected) {
+                    // chosen on the update page: a beta, a newer or an older release; the page asks before a downgrade
+                    updateInfo.available = true;
+                    Serial.println("\nSelected release " + updateInfo.latestVersion +
+                                   (versionComparison > 0 ? " (older than installed)" : ""));
+                } else if (versionComparison > 0) {
                     // Aktuelle Version ist neuer als Release-Version
                     updateInfo.available = false;
                     updateInfo.errorMessage = "WARNING: Installed version is newer than latest release";

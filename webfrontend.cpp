@@ -454,10 +454,16 @@ bool save_idmap()
 void handle_check_update() {
     String response;
     
+    String tag = server.arg("tag");
+    if (tag.length() > 0 && !isValidReleaseTag(tag)) {
+        server.send(400, "application/json", "{\"status\":\"error\",\"message\":\"Invalid release tag\"}");
+        return;
+    }
+
     if (updateCheckInProgress) {
         response = "{\"status\":\"checking\"}";
     } else {
-        bool success = checkForUpdate();
+        bool success = checkForUpdate(tag);
         
         if (success) {
             JsonDocument doc;
@@ -472,6 +478,9 @@ void handle_check_update() {
             doc["certBundleFailed"] = false;
             doc["errorMessage"] = updateInfo.errorMessage;
             doc["isNewerVersion"] = (updateInfo.errorMessage.indexOf("newer") >= 0);
+            doc["prerelease"] = updateInfo.prerelease;
+            doc["selected"] = updateInfo.selected;
+            doc["comparison"] = updateInfo.versionComparison;
             
             serializeJson(doc, response);
         } else if (updateInfo.requiresUserConfirmation) {
@@ -926,8 +935,8 @@ s += "<script>"
 
 
 // Install Update
-"function installUpdate(){"
-"if(!confirm('Device will restart after update. Continue?'))return;"
+"function installUpdate(confirmed){"
+"if(!confirmed&&!confirm('Device will restart after update. Continue?'))return;"
 "document.getElementById('update-details').style.display='none';"
 "document.getElementById('update-progress-container').style.display='block';"
 "const progressBar=document.getElementById('update-progress-bar');"
@@ -3076,6 +3085,7 @@ void handle_update_page() {
     page += "<p class='info-text'>Check for a new version online, or upload a firmware file (.bin).</p>";
 
     page += "<h3>🌐 Online Update (Automatic)</h3>";
+    page += "<p class='info-text'>\"Check for Updates\" lets the device ask GitHub for the newest full release. Betas and older versions are in the list below.</p>";
     page += "<p class='info-text'>Current Version: <strong>" + String(LACROSSE2MQTT_VERSION) + "</strong></p>";
     page += "<div id='firmware-update-status' style='margin: 12px 0;'>";
     page += "<button onclick='checkForUpdate()' class='action-button' id='check-update-btn'>Check for Updates</button>";
@@ -3088,6 +3098,89 @@ void handle_update_page() {
     page += "</div>";
     page += "<p id='update-progress-text' class='info-text' style='text-align: center; margin-top: 4px;'>0%</p>";
     page += "</div>";
+
+    // Release list: the browser asks GitHub itself (the device does not have to parse the list),
+    // the device then only gets the tag and checks and loads that release itself (SHA-256 checked)
+    page += "<h3>📋 Releases on GitHub</h3>";
+    page += "<p class='info-text'><label><input type='checkbox' id='show-betas'> Show beta versions</label></p>";
+    page += "<div id='release-list' class='info-text'>Loading releases from GitHub...</div>";
+    page += "<script>var L2M_CURRENT='" + String(LACROSSE2MQTT_VERSION) + "';</script>";
+    page += R"JS(<script>
+(function(){
+var API='https://api.github.com/repos/steigerbalett/lacrosse2mqtt/releases?per_page=30';
+var TAG=/^v[0-9A-Za-z._-]{1,39}$/;
+function parseVer(v){
+  v=String(v||'').trim().replace(/^[vV]/,'');
+  var dash=v.indexOf('-'),pre=dash>=0?v.substring(dash+1):'';
+  if(dash>=0)v=v.substring(0,dash);
+  var n=v.split('.').map(function(x){return parseInt(x,10)||0;});
+  while(n.length<3)n.push(0);
+  var m=/^(dev|alpha|a|beta|b|rc)\.?(\d*)$/.exec(pre),rank=1000;
+  if(pre){rank=0;if(m){rank={dev:100,alpha:200,a:200,beta:300,b:300,rc:400}[m[1]]+(parseInt(m[2],10)||0);}}
+  return n.slice(0,3).concat([rank]);
+}
+function cmpVer(a,b){var x=parseVer(a),y=parseVer(b);for(var i=0;i<4;i++){if(x[i]!==y[i])return x[i]<y[i]?-1:1;}return 0;}
+window.l2mCmpVer=cmpVer;
+function el(tag,text,attrs){var e=document.createElement(tag);if(text!==undefined)e.textContent=text;for(var k in(attrs||{}))e.setAttribute(k,attrs[k]);return e;}
+var box=document.getElementById('release-list'),betas=document.getElementById('show-betas');
+var stored=null;try{stored=localStorage.getItem('l2m_show_betas');}catch(e){}
+// default: betas are shown when the device runs a beta
+betas.checked=(stored===null)?/-/.test(L2M_CURRENT):(stored==='1');
+betas.addEventListener('change',function(){try{localStorage.setItem('l2m_show_betas',betas.checked?'1':'0');}catch(e){}load();});
+function install(tag,cmp){
+  var what=cmp>0?'Downgrade to '+tag+' (older than '+L2M_CURRENT+')?':'Install '+tag+'?';
+  if(!confirm(what+'\n\nThe device restarts after the update.'))return;
+  box.appendChild(el('p','⏳ Device checks '+tag+' on GitHub...'));
+  fetch('/check-update?tag='+encodeURIComponent(tag)).then(function(r){return r.json();}).then(function(d){
+    if(d.status==='success'&&d.available){installUpdate(true);}
+    else{alert('Not possible: '+(d.message||d.errorMessage||d.status));}
+  }).catch(function(){alert('Device check failed');});
+}
+window.l2mInstallTag=install;
+function load(){
+  box.textContent='Loading releases from GitHub...';
+  fetch(API,{headers:{'Accept':'application/vnd.github+json'}}).then(function(r){
+    if(!r.ok)throw new Error(r.status===403?'GitHub rate limit, try again later':'HTTP '+r.status);
+    return r.json();
+  }).then(function(list){
+    list=list.filter(function(r){return !r.draft&&TAG.test(r.tag_name)&&(betas.checked||!r.prerelease);});
+    var stable=list.find(function(r){return !r.prerelease;}),beta=list.find(function(r){return r.prerelease;});
+    var shown=[];
+    if(stable)shown.push(stable);
+    // the newest beta only when it is newer than the newest release
+    if(beta&&(!stable||Date.parse(beta.published_at)>Date.parse(stable.published_at)))shown.unshift(beta);
+    box.textContent='';
+    if(!shown.length){box.textContent='No releases found.';return;}
+    var t=el('table'),h=el('tr');
+    ['Version','Type','Published','Status',''].forEach(function(x){h.appendChild(el('th',x));});
+    t.appendChild(h);
+    shown.forEach(function(r){
+      var cmp=cmpVer(L2M_CURRENT,r.tag_name),bin=(r.assets||[]).find(function(a){return /\.bin$/.test(a.name);});
+      var tr=el('tr');
+      var tdv=el('td');tdv.appendChild(el('a',r.tag_name,{href:r.html_url,target:'_blank',rel:'noopener'}));tr.appendChild(tdv);
+      tr.appendChild(el('td',r.prerelease?'Beta':'Release'));
+      tr.appendChild(el('td',new Date(r.published_at).toLocaleDateString()));
+      tr.appendChild(el('td',cmp<0?'newer':cmp>0?'older than installed':'installed'));
+      var act=el('td');
+      if(bin){
+        act.appendChild(el('a','⬇️ Download',{href:bin.browser_download_url,'class':'action-button',style:'font-size:11px;padding:6px 10px;margin:2px'}));
+        if(cmp!==0){
+          var b=el('button',cmp<0?'⬆️ Install via OTA':'⬇️ Downgrade',{'class':'action-button',style:'font-size:11px;padding:6px 10px;margin:2px'});
+          b.addEventListener('click',function(){install(r.tag_name,cmp);});
+          act.appendChild(b);
+        }
+      }else{act.textContent='no .bin file';}
+      tr.appendChild(act);
+      t.appendChild(tr);
+    });
+    var w=el('div',undefined,{'class':'table-wrap'});w.appendChild(t);box.appendChild(w);
+  }).catch(function(e){
+    box.textContent='GitHub not reachable from this browser ('+e.message+'). Use "Check for Updates" below, the device asks GitHub itself.';
+  });
+}
+load();
+})();
+</script>)JS";
 
     page += "<hr style='margin: 24px 0;'>"; // Trennung zwischen Online und Manual Update
 
