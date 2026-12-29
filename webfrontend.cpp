@@ -165,7 +165,10 @@ String time_string(void)
     if (now >= 24*60*60)
         ret += String(now / (24*60*60)) + "d ";
     now %= 24*60*60;
-    snprintf(timestr, 10, "%02lu:%02lu:%02lu", now / (60*60), (now % (60*60)) / 60, now % 60);
+    snprintf(timestr, sizeof(timestr), "%02lu:%02lu:%02lu",
+             (unsigned long)(now / (60*60)),
+             (unsigned long)((now % (60*60)) / 60),
+             (unsigned long)(now % 60));
     ret += String(timestr);
     return ret;
 }
